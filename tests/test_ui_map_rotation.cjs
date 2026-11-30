@@ -41,7 +41,7 @@ test('home fetches ranked rotation and shares the in-flight result with maps', a
   view.enter({config:{self_name:'Probe'},matches:[]});
   assert.equal(requests.length, 1);
   requests[0]({
-    now:100,
+    catalog:JSON.parse(readFileSync(join(__dirname,'../ui/map-catalog.json'),'utf8')),now:100,
     modes:{
       ranked:{
         current:{map:'Storm Point',start:60,end:160},

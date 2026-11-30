@@ -1,5 +1,42 @@
 """Small header templates keep the OCR model out of ordinary gameplay checks."""
 from pathlib import Path
+from functools import lru_cache
+from matchlog.image_storage import read_gray_template
+
+
+@lru_cache(maxsize=1)
+def _wildcard_template():
+    path=Path(__file__).resolve().parents[1]/'ui/assets/detection/wildcard-hud.png'
+    return read_gray_template(path)
+
+
+def wildcard_hud(image):
+    """Require the supplied event emblem in the reserved upper-right HUD slot."""
+    import cv2
+    import numpy as np
+
+    template=_wildcard_template()
+    if template is None or image.width<640:
+        return False
+    region=image.crop((round(image.width*.90),round(image.height*.01),image.width,round(image.height*.15)))
+    width=256
+    region=region.resize((width,max(1,round(region.height*width/region.width))))
+    gray=np.asarray(region.convert('L'))
+    if gray.std()<12:
+        return False
+    edge=cv2.Canny(gray,70,160)
+    for size in range(64,145,2):
+        scaled=cv2.resize(template,(size,round(size*template.shape[0]/template.shape[1])))
+        if scaled.shape[0]>edge.shape[0] or scaled.shape[1]>edge.shape[1]:
+            continue
+        score=cv2.minMaxLoc(cv2.matchTemplate(gray,scaled,cv2.TM_CCOEFF_NORMED))[1]
+        if score<.90:
+            continue
+        mask=cv2.Canny(scaled,70,160)
+        outlines=cv2.minMaxLoc(cv2.matchTemplate(edge,mask,cv2.TM_CCOEFF_NORMED))[1]
+        if outlines>=.55:
+            return True
+    return False
 
 
 # Three separated portraits in the lower row of the legend selection grid.
@@ -14,17 +51,16 @@ class ScreenScout:
         self._cv=cv2
         folder=Path(__file__).resolve().parents[1]/'ui/assets/detection'
         self._templates={}
-        for name in ['summary','xp','pass','rank_label','hud','lobby_nav','lobby_mode','range_label','range_shots','range_headshots','ranked_intro','season_rank','season_live','season_summary','profile_data','profile_progress']:
+        for name in ['summary','xp','pass','rank_label','hud','lobby_nav','lobby_mode','range_label','range_shots','range_headshots','ranked_intro','season_rank','season_live','season_summary','profile_data','profile_progress','item_tab','legend_tab']:
             path=folder/(name.replace('_','-')+'.png')
-            if not path.is_file():continue
-            source=cv2.imread(str(path),cv2.IMREAD_GRAYSCALE)
+            source=read_gray_template(path)
             if source is None:
                 continue
             self._templates[name]=[cv2.resize(source,None,fx=s,fy=s) for s in [.8,.9,1,1.1,1.2]]
         self._selection=[]
         for name,_,_ in SELECTION_SLOTS:
             path=folder.parent/'heroes/references'/name/'roster.png'
-            source=cv2.imread(str(path),cv2.IMREAD_GRAYSCALE) if path.is_file() else None
+            source=read_gray_template(path)
             if source is None:
                 self._selection.clear()
                 break
@@ -92,6 +128,8 @@ class ScreenScout:
         if score('ranked_intro',0,.28)>.82:return 'intro'
         if score('range_label',.85,1)>.90 and max(score('range_shots',.26,.73),score('range_headshots',.26,.73))>.87:
             return 'training'
+        if score('item_tab',.38,.55)>.79 and score('legend_tab',.59,.72)>.79:
+            return 'inventory'
         found=sum(score(name,.29,.71)>.78 for name in ['summary','xp','pass'])
         if found>=2:
             return 'settlement'

@@ -35,7 +35,7 @@ OCR_MODELS = {
 }
 UI_FILES = (
     'index.html', 'app.js', 'changelog.json', 'climb-chart.js', 'desktop.css', 'diagnostics.css',
-    'hero-lines.json', 'maps.css', 'maps.js', 'match-filters.js', 'overview.js',
+    'hero-lines.json', 'map-catalog.json', 'maps.css', 'maps.js', 'match-filters.js', 'overview.js',
     'style.css', 'window-layout.js',
 )
 ARTWORK_ORIGINS = {'apex.source.gs', 'apexdb.gg', 'apexlegends.wiki.gg', 'apexlegendsrenders.com'}
@@ -43,8 +43,11 @@ ARTWORK_RARITIES = {'Legendary', 'Iconic', 'Mythic'}
 PUBLIC_ASSETS = (
     'brand/divetrail-mark.svg', 'brand/divetrail.ico', 'brand/rank-fallback.svg',
     'brand/divetrail-mascot.svg', 'brand/divetrail-mascot.ico',
-    'fonts/archivo.ttf', 'fonts/OFL.txt',
+    'fonts/archivo.ttf', 'fonts/OFL.txt', 'heroes/references/sources.json',
     'sounds/end.wav', 'sounds/summary.wav', 'sounds/rank.wav', 'sounds/LICENSE.txt',
+    *tuple(path.relative_to(ROOT / 'ui/assets').as_posix()
+           for folder in ('detection', 'heroes/references', 'ranks')
+           for path in sorted((ROOT / 'ui/assets' / folder).rglob('*.png'))),
 )
 
 

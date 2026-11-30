@@ -144,7 +144,7 @@ def sync_highlight(store, match):
         team_floor = team if team is not None else known_team_kills
         snapshot = match.get('record_source') == 'last_snapshot'
         rank = match.get('rank') or {}
-        ranked = match.get('mode') not in ('casual','event')
+        ranked = match.get('mode','ranked') == 'ranked'
         rp = rank.get('delta') if ranked and (not rank.get('tally_pending') or match.get('rp_manual')) else None
         criteria = {key:config[key] for key in HIGHLIGHT_LIMITS}
         high_rp = bool(criteria['highlight_rp'] and rp is not None and rp >= criteria['highlight_rp'])

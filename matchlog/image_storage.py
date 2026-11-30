@@ -12,6 +12,19 @@ from matchlog.media_paths import existing_media_path, media_dir, resolve_media_p
 CHINA = timezone(timedelta(hours=8))
 
 
+def read_gray_template(path):
+    """Decode PNG bytes so Windows paths with Chinese characters work in OpenCV."""
+    import cv2
+    import numpy as np
+    try:
+        encoded = Path(path).read_bytes()
+        if encoded:
+            return cv2.imdecode(np.frombuffer(encoded, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+    except (OSError, cv2.error):
+        pass
+    return None
+
+
 def capture_name(kind, stamp, suffix, serial=1, *, incident=False):
     counter = f'-{serial:02d}' if serial > 1 else ''
     marker = '-incident' if incident else ''

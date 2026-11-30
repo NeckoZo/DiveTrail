@@ -57,14 +57,20 @@
             highDamage:damages.filter(value => value >= 1000).length};
   }
 
-  function trajectory(rows, score) {
+  function relativePoints(rows, score) {
     let total = 0;
-    return [0, ...[...rows].reverse().map(row => {
-      const value = score(row);
-      if (!Number.isFinite(value)) return null;
-      total += value;
-      return total;
+    const ranked=rows.filter(row=>!row.mode||row.mode==='ranked').reverse();
+    return [{value:0,label:'范围起点'}, ...ranked.map(row => {
+      const delta=score(row),known=Number.isFinite(delta);
+      if(known)total+=delta;
+      const fromHud=row.display_rp_source==='最后快照';
+      return {match_id:row.id,at:row.created,delta,value:known?total:null,from_hud:fromHud,
+              label:fromHud?'最后快照':'对局记分'};
     })];
+  }
+
+  function trajectory(rows, score) {
+    return relativePoints(rows,score).map(point=>point.value);
   }
 
   function drawTrajectory(ctx, values, x, y, w, h) {
@@ -128,7 +134,7 @@
     const ctx = canvas.getContext('2d');
     const fill = (color,x,y,w,h) => { ctx.fillStyle=color; ctx.fillRect(x,y,w,h); };
     const write = (text,x,y,size,color='#f2f1f3',weight=400,maxWidth=800) => {
-      ctx.font = weight+' '+size+'px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+      ctx.font = weight+' '+size+'px Archivo, "Noto Sans SC", DengXian, "Microsoft YaHei UI", sans-serif';
       ctx.fillStyle = color;
       ctx.fillText(text,x,y,maxWidth);
     };
@@ -152,7 +158,7 @@
     }
 
     write('DIVETRAIL · 尾迹',40,53,16,coral,700);
-    write('排位战绩',38,116,46,'#f2f1f3',750);
+    write(scope.rows.length&&scope.rows.every(row=>row.mode==='ranked')?'排位战绩':'对局战绩',38,116,46,'#f2f1f3',750);
     const played = playedTime(scope.rows, scope.windowStart, scope.now);
     const minutes = Math.floor(played.milliseconds / 60000);
     const duration = !played.games ? '时长未记录' : !minutes ? '不足 1 分钟'
@@ -198,7 +204,7 @@
     return canvas;
   }
 
-  const api = {range, points, insights, trajectory, playedTime, share};
+  const api = {range, points, insights, relativePoints, trajectory, playedTime, share};
   if (typeof module !== 'undefined') module.exports = api;
   else window.MatchLogOverview = api;
 })();

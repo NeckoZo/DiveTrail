@@ -19,6 +19,7 @@ THEMES = ('dark', 'slate', 'light')
 
 DEFAULTS = {
     'self_name': '',
+    'lock_profile_id': False,
     'friends': [],
     'season': 'S31',
     'split': '1',
@@ -28,6 +29,7 @@ DEFAULTS = {
     'game_mode': 'ranked',
     'detected_mode': 'unknown',
     'theme': 'dark',
+    'auto_update': False,
     'auto_cleanup': True,
     'cleanup_temporary_days': 1,
     'cleanup_review_days': 2,

@@ -12,11 +12,57 @@ from matchlog.rp_progress import stamp
 ROUND_TABLES = ('capture_rounds', 'capture_jobs', 'lobby_history')
 ALIAS_PREFIX = 'profile-alias:'
 ALIAS_FIELD = '_previous_owners'
+IDENTITY_PREFIX = 'profile-identity:'
 CONFLICT = '两个昵称的历史记录存在冲突。请选择「建立新档案」分开保留。'
 
 
 def _key(value):
     return nickname(value) if isinstance(value, str) else ''
+
+
+def profile_identities(store):
+    """Return explicitly confirmed game names for the current local profile."""
+    current = _key(store.settings()['self_name'])
+    row = store.db.execute('SELECT value FROM recorder_flags WHERE name=?',
+                           (IDENTITY_PREFIX + current,)).fetchone()
+    try:
+        aliases = json.loads(row[0]) if row else []
+    except (TypeError, ValueError):
+        aliases = []
+    return {current, *(_key(name) for name in aliases if isinstance(name, str))} if isinstance(aliases, list) else {current}
+
+
+def remember_profile_identity(store, observed):
+    """Keep a user-approved name alias without changing the archive's owner."""
+    with store.lock, store.db:
+        current = _key(store.settings()['self_name'])
+        alias = _key(observed)
+        if not current or not alias:
+            raise ValueError('请先确认本机档案和游戏昵称')
+        aliases = profile_identities(store) | {alias}
+        store.db.execute('INSERT OR REPLACE INTO recorder_flags VALUES (?,?)',
+                         (IDENTITY_PREFIX + current, _json(sorted(aliases))))
+
+
+def relabel_profile_result(store, result):
+    """Map confirmed self aliases while leaving teammate/spectator slots alone."""
+    with store.lock:
+        name = store.settings()['self_name']
+        own = _key(name)
+        aliases = profile_identities(store) - {own, ''}
+    if not aliases:
+        return result
+    if result.get('kind') == 'profile' and _key(result.get('name')) in aliases:
+        return {**result, 'name': name}
+    players = result.get('players') or []
+    keys = [_key(player.get('name')) for player in players]
+    matches = [i for i, key in enumerate(keys) if key in aliases
+               and (result.get('kind') != 'hud' or players[i].get('slot') == 2)]
+    if len(matches) != 1 or own in keys:
+        return result
+    renamed = list(players)
+    renamed[matches[0]] = {**renamed[matches[0]], 'name': name}
+    return {**result, 'players': renamed}
 
 
 def _json(value):
@@ -185,6 +231,7 @@ def rename_profile(store, new_name, merge=False, expected_name=None):
         version = store.db.execute('PRAGMA data_version').fetchone()[0]
         config = store.settings()
         old = _key(config['self_name'])
+        confirmed = profile_identities(store)
         if expected_name is not None and _key(expected_name) != old:
             raise ValueError('当前档案已变更，请重新确认昵称')
         backup = backup_database(store, 'before-profile-merge') if merge and old and old != new else None
@@ -201,6 +248,9 @@ def rename_profile(store, new_name, merge=False, expected_name=None):
                     config.update(initial_rp=None, initial_rp_at=None)
                 config.update(detected_mode='unknown', detected_mode_at=0)
             config['self_name'] = name
+            if merge and old and old != new:
+                store.db.execute('INSERT OR REPLACE INTO recorder_flags VALUES (?,?)',
+                                 (IDENTITY_PREFIX + new, _json(sorted(confirmed | {old, new}))))
             store.db.execute('INSERT OR REPLACE INTO settings VALUES (1,?)', (_json(config),))
         if old != new:
             store.active_id = None

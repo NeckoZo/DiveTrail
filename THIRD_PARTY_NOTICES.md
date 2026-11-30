@@ -1,14 +1,17 @@
 # 第三方素材与许可
 
-[MIT](LICENSE) 适用于 DiveTrail · 尾迹的自有代码与文档。字体、音效、运行依赖和模型按各自条款提供。
+[MIT](LICENSE) 适用于 DiveTrail 项目贡献者有权许可的自有代码与文档。独立素材、游戏内容、字体、模型和依赖各依其原始条款。
 
 | 内容 | 来源与条款 |
-| --- | --- |
-| Archivo 字体 | [SIL Open Font License](ui/assets/fonts/OFL.txt) |
-| 默认三段音效 | Kenney 的 [Interface Sounds](https://kenney.nl/assets/interface-sounds)，CC0 1.0；参见[随附音效许可](ui/assets/sounds/LICENSE.txt)。 |
-| Python、WebView2、OCR 引擎与模型 | 来自各自上游发行版。Windows 包保留依赖版本与随上游发行版提供的许可。 |
-| Apex Legends 游戏名称 | 权利归 Electronic Arts 及其许可方；仅用于说明兼容游戏。公开版不附带游戏截图、人物原画、段位图或游戏画面模板。 |
+|---|---|
+| Apex Legends 名称、游戏画面、图标、角色、段位和衍生截图样本 | 权利归 Electronic Arts、Respawn Entertainment 或相应权利人。来源记录见 [素材索引](ui/assets/sources.json) 和 [英雄识别素材索引](ui/assets/heroes/references/sources.json)。公开分发前按 [EA 内容政策](https://help.ea.com/en/articles/security-and-rules/ea-content-policy/) 与文件的具体许可核对使用范围。 |
+| 地图缩略图 | Apex Legends 游戏画面，权利归 Electronic Arts 或相关权利人。由 Apex Legends Status 提供，见 [缩略图来源](ui/assets/maps/sources.json)。 |
+| Archivo 字体 | 按随附的 SIL Open Font License 授权，见 [字体许可](ui/assets/fonts/OFL.txt)。 |
+| 默认赛后提示音 | Kenney 的 [Interface Sounds](https://kenney.nl/assets/interface-sounds)，CC0 1.0。WAV 取自 [公开转换版](https://github.com/Calinou/kenney-interface-sounds)。随包说明见 [音效许可](ui/assets/sounds/LICENSE.txt)。 |
+| Python、WebView、OCR 引擎与模型 | 依赖和模型各自适用随原始发行版提供的许可，核对 [运行时锁定文件](requirements.txt) 及打包时保留的上游许可。 |
 
-官网截图使用合成数据重新绘制。用户自行采集的截图和本地确认的英雄样本留在本机。
+本地用户音频、采集截图、战绩、日志和备用角色轮廓存于本机数据目录。备用轮廓保留了原文件的逐项许可。
 
 This project is not endorsed by or affiliated with EA or its licensors.
+
+Two 64 × 64 recognition templates (Catalyst and Octane) are cropped from Apex Legends artwork indexed by [Gamesource](https://apex.source.gs/legends/). Their individual source URLs and hashes are recorded in `ui/assets/heroes/references/sources.json`. Original game artwork is not covered by DiveTrail’s MIT license.

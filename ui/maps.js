@@ -1,20 +1,9 @@
 'use strict';
 const MapView = (() => {
-  const mapNames = new Map([
-    ['storm point',['风暴点','storm-point','暴风点','暴風點']],
-    ['e-district',['电力区域','e-district']],
-    ['e-district night',['电流区夜间','e-district','電流區夜間']],
-    ['broken moon',['残月','broken-moon','殘月']],
-    ["world's edge",['世界尽头','worlds-edge','世界边缘','世界邊緣']],
-    ['olympus',['奥林匹斯','olympus','奧林匹斯']],
-    ['kings canyon',['诸王峡谷','kings-canyon']],
-    ['fragment',['碎片','worlds-edge']],
-    ['barometer',['晴雨表','storm-point']],
-  ]);
+  const mapNames=new Map();
   const eventNames = {TDM:'团队死斗','Team Deathmatch':'团队死斗',Control:'控制','Gun Run':'子弹时间'};
   const modes = [['ranked','排位'],['pubs','匹配'],['mixtape','轮换模式']];
-  const mapInfo = name => mapNames.get(name?.toLowerCase()) || [...mapNames.values()]
-    .find(([label,,...aliases])=>label===name||aliases.includes(name)) || [name||'—',null];
+  const mapInfo=name=>mapNames.get(String(name||'').trim().toLowerCase())||[/[\u3400-\u9fff]/.test(name||'')?name:name?'地图待识别':'—',null];
   let latest = null, pending = false, failed = false, nextRequest = 0, statsSignature = null;
 
   function remaining(seconds){
@@ -77,6 +66,7 @@ const MapView = (() => {
     $('#map-refresh').disabled=true;
     try{
       const packet=await call('map_rotation');
+      for(const [key,zh,art,...aliases] of packet.catalog||[])for(const n of [key,zh,...aliases])mapNames.set(n.toLowerCase(),[zh,art]);
       latest={...packet,loaded:performance.now()};
       failed=!!packet.error;
     }catch{
@@ -111,7 +101,7 @@ const MapView = (() => {
 
   function render(state){
     const scope=$('#map-scope').value;
-    const rows=MatchLogOverview.range(state.matches,'all').rows.filter(match=>scope==='all'||(match.mode||'ranked')===scope);
+    const rows=MatchLogOverview.range(state.matches,'all').rows.filter(match=>scope==='all'||match.mode===scope);
     const signature=JSON.stringify([scope,state.config.self_name,rows.map(match=>[match.map_name,match.mode,match.summary?.placement,own(match)?.damage,effectiveRp(match)])]);
     if(signature===statsSignature)return;
     statsSignature=signature;

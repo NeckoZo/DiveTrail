@@ -6,7 +6,8 @@ from matchlog.capture_journal import _review_retry_key
 from matchlog.completeness import FIELDS, missing_fields, page_complete, summary_complete
 from matchlog.recognition import nickname
 from matchlog.media_paths import existing_media_path, media_dirs
-from matchlog.profile_rename import profile_name_matches, relabel_historical_result
+from matchlog.profile_rename import profile_identities, profile_name_matches, relabel_historical_result
+from matchlog.rp_progress import stamp
 
 def inspect_recent(store, now=None, hours=24):
     from matchlog.rp_reconcile import apply_review
@@ -31,9 +32,12 @@ def inspect_recent(store, now=None, hours=24):
         if p.get('selected_season')==cfg['season'] and (p.get('season') or {}).get('matches') is not None:profiles.append((at,p))
     before=[r for r in profiles if r[0]<=since];after=[r for r in profiles if r[0]>since]
     expected=compared=None
-    if before and after and before[-1][1].get('mode_label')==after[-1][1].get('mode_label'):
+    from matchlog.recognition import snapshot_profile_mode
+    captured_mode=snapshot_profile_mode(after[-1][1]) if after else 'unknown'
+    before=[r for r in before if snapshot_profile_mode(r[1])==captured_mode]
+    if before and after and captured_mode!='unknown':
         expected=after[-1][1]['season']['matches']-before[-1][1]['season']['matches']
-        compared=sum(before[-1][0]<m['created']<=after[-1][0] and m['season']==cfg['season'] and m.get('mode')!='event' for m in matches)
+        compared=sum(before[-1][0]<m['created']<=after[-1][0] and m['season']==cfg['season'] and (captured_mode=='overall' or m.get('mode')==captured_mode) for m in matches)
     actual=sum(since<=m['created']<=now and m['season']==cfg['season'] for m in matches)
     return {'checked_at':now,'hours':hours,'issues':issues,'recent_count':actual,'profile_count':expected,'profile_local_count':compared,'count_mismatch':expected is not None and compared!=expected}
 
@@ -62,8 +66,18 @@ def _repair_sources(store, match_id=None):
               AND (j.status IN ('review','failed') OR (? IS NOT NULL AND j.status IN ('pending','done','archived')))
               AND (? IS NULL OR r.match_id=?)""",(store.journal.scope(),match_id,match_id,match_id)).fetchall()
         retries=dict(store.db.execute("SELECT key,attempts FROM recognition_retries WHERE key GLOB 'v2:job:*'"))
+        owner=nickname(cfg['self_name'])
+        identity_key=json.dumps([owner,sorted(profile_identities(store))],ensure_ascii=False)
+        portrait_retry_suffix=':roster:'+hashlib.sha256(identity_key.encode()).hexdigest()
     needed={mid:_needed_pages(match,cfg['self_name'],reviewed) for mid,match in matches.items()}
-    sources=[]
+    missing_portraits=set()
+    if match_id is None:
+        for mid,match in matches.items():
+            players=(match.get('summary') or {}).get('players') or []
+            if (owner in {nickname(p.get('name','')) for p in players}
+                    and any(p.get('name') and not p.get('hero') and p.get('hero_source')!='manual' for p in players)):
+                missing_portraits.add(mid)
+    sources=[];portrait_sources=[]
     for mid,match in matches.items():
         if match_id is not None and mid!=match_id:continue
         for evidence in match.get('evidence',[]):
@@ -74,23 +88,32 @@ def _repair_sources(store, match_id=None):
             sources.append((at,kind,evidence['path'],mid,None,None,0))
     needs_rp=any('rank' in pages for pages in needed.values())
     for at,path,ident,kind,raw,mid,rid in jobs:
-        if mid and not needed.get(mid):continue
+        check_roster=kind=='hud' and mid in missing_portraits and rid==matches[mid]['round_id']
+        if mid and not needed.get(mid) and not check_roster:continue
+        observation=json.loads(raw) if raw else {}
+        roster_frame=check_roster and observation.get('_hud_roster') is True
         key=_review_retry_key(path,rid)
+        if roster_frame:
+            # Changing the approved owner names can make a previously rejected HUD readable.
+            key+=portrait_retry_suffix
         attempts=retries.get(key,0)
         if attempts>=2 and raw is None:continue
-        parsed_kind=(json.loads(raw).get('kind') if raw else None)
+        parsed_kind=observation.get('kind')
         if kind in ('settlement','manual','probe'):
             if parsed_kind in ('rank','summary') and mid and parsed_kind not in needed[mid]:continue
             if parsed_kind in ('postmatch','rank_overview','death_recap','training','hud','lobby','profile','intro'):
                 continue
             expected=parsed_kind if parsed_kind in ('rank','summary') else None
-        elif kind=='hud' and mid and 'summary' in needed[mid] and attempts<2:
+        elif kind=='hud' and mid and ('summary' in needed[mid] or roster_frame) and attempts<2:
             expected=kind
         elif kind=='lobby' and needs_rp and attempts<2 and match_id is None:
             expected=kind
         else:continue
-        sources.append((at,expected,path,mid,ident,key,attempts))
-    return matches,needed,sorted(sources,key=lambda source:(source[0],source[4] is not None),reverse=True)
+        target=portrait_sources if roster_frame and 'summary' not in needed[mid] else sources
+        target.append((at,expected,path,mid,ident,key,attempts))
+    sources.sort(key=lambda source:(source[0],source[4] is not None),reverse=True)
+    portrait_sources.sort(key=lambda source:source[0],reverse=True)
+    return matches,needed,sources+portrait_sources
 
 
 def _fills_missing(store, match, result, own, at):
@@ -317,6 +340,68 @@ def recover_orphan(store,ocr,job,*,recognized=None):
     if page_complete(match,kind,cfg['self_name']):store.journal.finish(job['id'],'done');return True
     return False
 
+def recover_preceding_rank(store, next_id):
+    """Recover a skipped animation from two matching breakdowns and the next verified total."""
+    from matchlog.rp_progress import rank_total,rank_from_total
+    from matchlog.rp_reconcile import breakdown_delta,verify_rank
+
+    with store.lock:
+        records=store.all()
+        index=next((i for i,m in enumerate(records) if m['id']==next_id),len(records))
+        if index+1>=len(records):return None
+        following,match=records[index:index+2]
+        if (match.get('rank') or match.get('corrected') or match.get('record_origin')
+                or match.get('record_source')!='settlement' or not match.get('round_id')
+                or match.get('mode')!='ranked' or following.get('mode')!='ranked'
+                or any(match.get(k)!=following.get(k) for k in ('season','split','account'))
+                or not 0<following['created']-match['created']<=1800):
+            return None
+        rank=following.get('rank') or {}
+        total=rank_total(rank,match['season'])
+        delta=breakdown_delta(rank)
+        if total is None or delta is None or delta!=rank.get('delta') or rank.get('tally_pending') or following.get('rp_manual'):
+            return None
+        previous=rank_from_total(total-delta,match['season'])
+        if not previous.get('capacity'):return None
+        summary=match.get('summary') or {}
+        own=next((p for p in summary.get('players',[]) if nickname(p['name'])==match['account']),{})
+        candidates=[]
+        for at,path,raw in store.db.execute("""
+                SELECT created,path,payload FROM capture_jobs WHERE round_id=? AND kind='settlement'
+                AND (status NOT IN ('dismissed','archived') OR error='截图已清理')
+                AND json_extract(payload,'$.kind')='rank'
+                AND json_extract(payload,'$.tally_pending')=1 ORDER BY created DESC""",(match['round_id'],)):
+            read=json.loads(raw)
+            counts=read.get('combat_counts') or {}
+            if (abs(at-match['created'])>90 or read.get('placement')!=summary.get('placement')
+                    or any(read.get(k)!=previous[k] for k in ('progress','capacity'))
+                    or any(type(counts.get(k)) is not int for k in ('kills','assists','participation'))
+                    or any(counts[k]!=own.get(k) for k in ('kills','assists'))):
+                continue
+            candidates.append((at,path,read))
+        fields=('combat_rp','bonus_rp','placement_rp','entry_cost')
+        for at,path,read in candidates:
+            value=breakdown_delta(read)
+            if value is None or abs(value)>3000 or rank_total(read,match['season'])!=previous['total_rp']:continue
+            breakdown=read['breakdown']
+            if not any(at!=other_at and path!=other_path and read['combat_counts']==other['combat_counts']
+                       and sum(other.get('breakdown',{}).get(k)==breakdown[k] for k in fields)>=3
+                       and all(other.get('breakdown',{}).get(k) in (None,breakdown[k]) for k in fields)
+                       for other_at,other_path,other in candidates):
+                continue
+            accepted={k:v for k,v in read.items() if not k.startswith('_')}
+            accepted.update(delta=value,read_delta=read['delta'],tally_pending=False,
+                            delta_source='breakdown',tally_reason='corroborated_breakdown')
+            validation=verify_rank(match,accepted)
+            if validation['state']!='match' or validation['rule_value'] is None:continue
+            accepted['validation']=validation
+            match['rank']=accepted
+            match['rank_captured_at']=datetime.fromtimestamp(at,timezone.utc).isoformat()
+            store._save(match)
+            return match['id']
+        return None
+
+
 def recover_profile_fields(store,ocr):
     with store.lock:
         own=nickname(store.settings()['self_name'])
@@ -421,15 +506,27 @@ def merge_repeated_snapshot(store, match_id):
                 return names,values
             return None
         expected=fingerprint(final)
-        if not expected:return False
+        start=stamp(final.get('round_started_at'),None)
         candidates=[]
         for record in rows:
             if (record.get('record_source')!='last_snapshot' or record.get('corrected') or record.get('rank')
                     or record.get('record_origin') or not record.get('snapshot_at')
                     or any(record.get(k)!=final.get(k) for k in ('season','split','mode'))):continue
             first=datetime.fromisoformat(record['snapshot_at']).timestamp()
-            if not 0<=at-first<=180 or fingerprint(record)!=expected:continue
+            if not 0<=at-first<=900:continue
             existing=store.journal.game_keys(record['id'])
+            if keys and not existing and start is not None and abs(start-first)<=8:
+                # An in-match menu can split one round before its second HUD.
+                # A retained self HUD with the same explicit footer proves it.
+                observed={json.loads(raw).get('game_key') for (raw,) in store.db.execute("""
+                    SELECT payload FROM hud_backups WHERE json_extract(payload,'$.round_id')=?
+                    AND json_extract(payload,'$.identity')='self'
+                    AND json_extract(payload,'$.account')=? AND abs(created-?)<=8
+                    """,(record.get('round_id'),record['account'],first))}
+                if (observed-{None}) and (observed-{None})<=keys:
+                    candidates.append(record['id'])
+                    continue
+            if not expected or at-first>180 or fingerprint(record)!=expected:continue
             if keys and existing and not keys&existing and not store.journal.overlapping_hud_fragment(record,final):
                 continue
             if store.db.execute("""SELECT 1 FROM capture_rounds r WHERE r.scope=? AND r.started>? AND r.started<=?

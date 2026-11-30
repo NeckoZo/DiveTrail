@@ -37,7 +37,8 @@ def scout_text_scene(tokens):
         return 'lobby'
     # The opening screen can merge its triangular emblem into the title string.
     opening=visible(0,.25,.018,.146,.86)
-    if not hud and any(re.fullmatch(r'[Λ△▲A]?(?:排位赛|排位賽)',label) for label in opening):
+    if not hud and any(re.fullmatch(r'[Λ△▲A]?(?:排位赛|排位賽|外卡|WILDCARD|三人赛|双人赛)',label,re.I)
+                       for label in opening):
         return 'intro'
     return 'hud' if hud else 'other'
 
@@ -61,6 +62,12 @@ def hud_crop(image):
 def hud_rank_crop(image):
     w,h=image.size
     return image.crop((round(w*.94),round(h*.073),w,round(h*.118)))
+
+def parse_squads(text):
+    text=re.sub(r'\s+', '', unicodedata.normalize('NFKC', text))
+    m=re.search(r'(?<!\d)([1-9]|1\d|20)(?:剩余小队|剩餘小隊|小队数量|小隊數量|SQUADSLEFT)',text,re.I)
+    return int(m[1]) if m else None
+
 
 def parse_live_rp(text):
     text=unicodedata.normalize('NFKC',text).replace('−','-').replace('＋','+')
@@ -334,9 +341,15 @@ class Recognizer:
             parsed=cropped
         elif parsed['kind']=='profile':
             parsed=self.recover_profile(image,parsed)
-        elif (parsed['kind']=='rank' and parsed.get('delta') is not None and not parsed.get('breakdown')
-              and rank_card_is_fading(image,tokens)):
-            parsed['tally_pending']=True
+            if parsed.get('profile_mode')=='ranked':
+                from matchlog.rank_badges import profile_peak_badges
+                parsed['peak_badges']=profile_peak_badges(image)
+        elif parsed['kind']=='rank' and parsed.get('delta') is not None:
+            if rank_card_is_fading(image,tokens):
+                parsed.update(tally_pending=True,tally_reason='animation')
+            elif parsed.get('tally_pending'):
+                from matchlog.rp_reconcile import breakdown_delta
+                parsed['tally_reason']='partial' if breakdown_delta(parsed) is None else 'mismatch'
         key=game_key_from_tokens(tokens)
         return {**parsed, 'game_key':key, 'size': list(size), 'tokens': tokens}
 
@@ -399,11 +412,25 @@ class Recognizer:
             if parsed.get(field) is None and value is not None:parsed[field]=value
         return parsed
 
+    def _read_roster_digits(self,image,box,pattern,confidence=.90):
+        """Read a tightly bounded bright-on-dark value after the full page missed it."""
+        import numpy as np
+        from PIL import ImageOps
+        bounds=tuple(round(edge*image.size[i%2]) for i,edge in enumerate(box))
+        crop=image.crop(bounds).convert('L')
+        crop=crop.resize((crop.width*4,crop.height*4))
+        crop=ImageOps.expand(ImageOps.invert(ImageOps.autocontrast(crop)),border=(24,12),fill=255)
+        with self._lock:
+            self._initialize()
+            result=self._engine(np.asarray(crop.convert('RGB')),use_det=False,use_cls=False,use_rec=True)
+        values=[v for t,score in zip(result.txts or [],result.scores or [])
+                if score>=confidence and re.fullmatch(pattern,v:=t.replace(' ','').replace(',','').replace('，',''))]
+        return values[0] if len(values)==1 else None
+
     def recover_profile(self,image,parsed):
         import numpy as np
         from PIL import Image
-        regions={'matches':(.35,.245,.44,.294),'wins':(.45,.245,.54,.294),'top5':(.55,.245,.64,.294),
-                 'highest_kills':(.459,.679,.486,.710)}
+        regions={'matches':(.35,.245,.44,.294),'wins':(.45,.245,.54,.294),'top5':(.55,.245,.64,.294)}
         for section,offset in [('lifetime',0),('season',.333)]:
             for field,box in regions.items():
                 if parsed[section].get(field) is not None:continue
@@ -416,7 +443,12 @@ class Recognizer:
                 if len(valid)!=1:continue
                 value=valid[0];scale={'k':1000,'m':1000000}.get(value[-1].lower(),1);number=float(value[:-1] if scale!=1 else value)*scale
                 parsed[section][field]=int(number) if number.is_integer() else number
-                if field!='highest_kills':parsed[section].setdefault('display_values',{})[field]=value.upper()
+                parsed[section].setdefault('display_values',{})[field]=value.upper()
+            for field,box in [('highest_kills',(.452,.682,.485,.705)),('assists',(.439,.730,.485,.752))]:
+                if parsed[section].get(field) is not None:continue
+                x,y,r,b=box
+                value=self._read_roster_digits(image,(x+offset,y,r+offset,b),r'\d{1,3}' if field=='highest_kills' else r'\d{1,6}')
+                if value is not None:parsed[section][field]=int(value)
         return parsed
 
     def recover_summary(self,image,parsed,tokens):
@@ -434,6 +466,14 @@ class Recognizer:
                       (rgb[:,:,0]>rgb[:,:,1]*1.2)&(rgb[:,:,2]<rgb[:,:,1]*.8)).astype('uint8')*255
                 values=recover_triplet(token['text'],mask)
                 if values is not None:player.update(zip(('kills','assists','knocks'),values));break
+            if player.get('kills') is None:
+                label=next((t for t in tokens if abs(t['x']-anchor['x'])<.015
+                            and .04<anchor['y']-t['y']<.09
+                            and '击杀' in t['text'] and '击倒' in t['text']),None)
+                if label:
+                    x,y=label['x'],label['y']
+                    value=self._read_roster_digits(image,(x-.001,y+.017,x+.057,y+.048),r'\d{1,2}/\d{1,2}/\d{1,2}')
+                    if value:player.update(zip(('kills','assists','knocks'),map(int,value.split('/'))))
         parsed['warnings']=summary_warnings(parsed)
         return parsed
 
@@ -443,15 +483,43 @@ class Recognizer:
         with self._lock:
             self._initialize()
             values=self._read_hud_combat(hud_crop(image))
+            w,h=image.size
+            squads_box=image.crop((round(w*.785),round(h*.022),round(w*.936),round(h*.081)))
+            squads=None
+            if squads_box.convert('L').getextrema()[1]-squads_box.convert('L').getextrema()[0]>60:
+                squads_tokens=self._detect_text(np.asarray(squads_box))
+                squads=parse_squads(' '.join(t for t,c in zip(squads_tokens.txts or [],squads_tokens.scores or []) if c>=.8))
             rank=hud_rank_crop(image);rank=rank.resize((rank.width*4,rank.height*4))
             rank_tokens=self._detect_text(np.array(rank))
             live_rp=parse_live_rp('\n'.join(rank_tokens.txts or []))
-            footer=game_key_crop(image);footer=footer.resize((footer.width*2,footer.height*2))
-            footer_tokens=self._detect_text(np.array(footer))
-            game_key=parse_game_key('\n'.join(footer_tokens.txts or []))
-        return {'kind':'hud',**dict(zip(HUD_FIELDS,values)),
-                'live_rp':live_rp,'game_key':game_key,
-                'warnings':['局内快照，不计入已结算战绩']}
+        game_key=self.read_hud_game_key(image)
+        from matchlog.screen_scout import wildcard_hud
+        mode='event' if wildcard_hud(image) else 'ranked' if live_rp is not None else None
+        return {'kind':'hud',**dict(zip(HUD_FIELDS,values)), 'mode':mode,
+                'live_rp':live_rp if mode!='event' else None,'squads_remaining':squads,'game_key':game_key,
+                'warnings':['局内快照，仅代表截图时的数据']}
+
+    def read_hud_game_key(self,image):
+        """Read one line directly before trying wider footer text detection."""
+        import numpy as np
+        from PIL import Image,ImageOps
+
+        w,h=image.size
+        line=image.crop((0,round(h*.976),round(w*.17),h)).convert('L')
+        with self._lock:
+            self._initialize()
+            if w>=800 and line.getextrema()[1]-line.getextrema()[0]>=45:
+                enlarged=line.resize((line.width*3,line.height*3),Image.Resampling.BICUBIC)
+                padded=ImageOps.expand(enlarged,border=12).convert('RGB')
+                read=self._engine(np.asarray(padded),use_det=False,use_cls=False,use_rec=True)
+                for text,score in zip(read.txts or [],read.scores or []):
+                    key=parse_game_key(text)
+                    if score>=.94 and key and ''.join(text.split()).lower()==key:
+                        return key
+            footer=game_key_crop(image)
+            footer=footer.resize((footer.width*2,footer.height*2))
+            read=self._detect_text(np.asarray(footer))
+            return parse_game_key('\n'.join(read.txts or []))
 
     def _read_hud_combat(self, strip):
         import cv2
@@ -478,7 +546,9 @@ class Recognizer:
             if score>best[0]:best=(score,left+point[0],8+point[1],scale)
         score,x,y,scale=best
         if score<.82:
-            return [None,None,None,self._read_damage_only(row,gray)]
+            values=self._read_hud_text(row,gray)
+            if values[-1] is None:values[-1]=self._read_damage_only(row,gray)
+            return values
 
         def number(left,right,cutoff=None,invert=False):
             box=(round(x+left*scale),round(y+2*scale),round(x+right*scale),round(y+35*scale))
@@ -517,6 +587,26 @@ class Recognizer:
         if assists is None:assists=legacy_number(.22,.28)
         if damage is None:damage=legacy_number(.564,.668)
         return [kills,assists,participation,damage]
+
+    def _read_hud_text(self, row, gray):
+        """Recover visible counters in both ranked and the shorter event layout."""
+        import numpy as np
+        # Blank startup patches and the FPS/loss figures underneath are not combat data.
+        area=gray[round(gray.shape[0]*.20):round(gray.shape[0]*.65),
+                  round(gray.shape[1]*.08):round(gray.shape[1]*.72)]
+        if area.size==0 or np.ptp(area)<65:
+            return [None]*4
+        canvas=row.resize((row.width*2,row.height*2))
+        output=self._detect_text(np.asarray(canvas))
+        if output.boxes is None or output.txts is None or output.scores is None:
+            return [None]*4
+        tokens=[]
+        for box,text,score in zip(output.boxes,output.txts,output.scores):
+            points=np.asarray(box)
+            center=points.mean(axis=0)
+            tokens.append({'text':text,'score':float(score),
+                           'x':float(center[0])/canvas.width,'y':float(center[1])/canvas.height})
+        return hud_text_counters(tokens)
 
     def _read_damage_only(self,row,gray):
         """Read the separately visible damage counter without inventing K/A."""
@@ -617,15 +707,18 @@ class Recognizer:
                 return name
         return None
 
-    def read_squad(self, image, self_name=None, *, roster_frame=True):
+    def read_squad(self, image, self_name=None, *, roster_frame=True, approved_names=()):
         from matchlog.heroes import HeroRecognizer,HERO_BOXES,NAME_BOXES,fractional_crop
         import numpy as np
-        from PIL import Image
+        from PIL import Image,ImageEnhance
         canvas=Image.new('RGB',(500,210),'black')
         for i,box in enumerate(NAME_BOXES):
             if not roster_frame and i!=2:
                 continue
             crop=fractional_crop(image,box);crop.thumbnail((480,60));canvas.paste(crop,(0,i*70))
+        brightest=canvas.convert('L').getextrema()[1]
+        gain=min(4,160/brightest) if roster_frame and 30<=brightest<95 else 1
+        if gain>1:canvas=ImageEnhance.Brightness(canvas).enhance(gain)
         with self._lock:
             self._initialize();result=self._detect_text(np.asarray(canvas))
         names=['','','']
@@ -634,18 +727,25 @@ class Recognizer:
             # Names may include the clan, which normalization removes later.
             if len(text)>len(names[slot]):names[slot]=text
         # A spectator's bottom portrait must never be relabelled as our own.
-        own=bool(self_name and nickname(names[2])==nickname(self_name))
-        if own:
-            names[2]=self_name
+        owner=nickname(self_name or '')
+        keys=[nickname(name) for name in names]
+        own=bool(owner and keys[2]==owner and owner not in keys[:2])
+        # Only use an approved alias in the self slot. A name collision in
+        # either teammate slot leaves the image ineligible for portrait learning.
+        alias_owner=(bool(owner and keys[2]) and keys[2] in approved_names
+                     and owner not in keys[:2] and keys[2] not in keys[:2])
+        if own:names[2]=self_name
         players=[]
         for slot,(name,box) in enumerate(zip(names,HERO_BOXES)):
             if not name or re.search(r'进化|等级|最高|NEXT|EVO',name,re.I):
                 continue
             player={'name':name,'slot':slot}
-            if roster_frame and (own or self_name is None):
+            if roster_frame and (own or alias_owner or self_name is None):
                 if self._heroes is None:
                     self._heroes=HeroRecognizer(self._hero_samples)
-                face=self._heroes.observe(fractional_crop(image,box))
+                portrait=fractional_crop(image,box)
+                if gain>1:portrait=ImageEnhance.Brightness(portrait).enhance(gain)
+                face=self._heroes.observe(portrait)
                 # A visual match remains a candidate until this slot agrees in
                 # another independent, verified frame of the same round.
                 player.update(hero_candidate=face.get('hero'),hero_sample=face.get('hero_sample'))
@@ -665,6 +765,13 @@ def parse(tokens):
     if '参赛花费' in text and '排位赛' in text and ('大厅段位' in text or '小队段位' in text) and '排位点数' not in text:
         return {'kind':'intro','mode':'ranked','entry_cost':intro_entry_cost(tokens),
                 'map_name':intro_map_name(tokens),'warnings':[]}
+    opening=[t for t in tokens if t.get('x',1)<.25 and t.get('y',1)<.17 and t.get('score',1)>=.90]
+    opening_mode=detect_mode('\n'.join(t['text'] for t in opening))
+    opening_map=intro_map_name(tokens) if opening_mode in ('event','casual') else None
+    if opening_mode in ('event','casual') and (opening_map or any(label in text
+                                                               for label in ('倒数计时','倒数計時','加载'))):
+        return {'kind':'intro','mode':opening_mode,'entry_cost':None,
+                'map_name':opening_map,'warnings':[]}
     if '伤害记录' in text and '击杀者' in text:
         return {'kind':'death_recap','warnings':[]}
     if '分段' in text and '目标' in text and '晋级至' in text and '赢得的排位' not in text:
@@ -673,6 +780,9 @@ def parse(tokens):
                 'capacity':int(fraction[2].replace(',','')) if fraction else None,'delta':None,
                 'warnings':['排位详情不是净加减分，请补充经验值页']}
     from matchlog.summary_navigation import page_tabs
+    tabs={t['text'].strip() for t in tokens if .28<t['x']<.73 and t['y']<.10}
+    if '物品栏' in tabs and '传奇' in tabs:
+        return {'kind':'other','warnings':[]}
     root,_=page_tabs(tokens)
     rank_card=any(label in text for label in ('排位点数','赢得的排位','失去的排位'))
     # A spectator HUD belongs to the player being watched, never to our backup.
@@ -702,7 +812,7 @@ INTRO_MAP_LABELS = frozenset((
 
 def intro_map_name(tokens):
     """Read a documented map label immediately below the ranked opening header."""
-    headers=[token for token in tokens if '排位赛' in token['text']
+    headers=[token for token in tokens if detect_mode(token['text'])
              and token.get('x',1)<.25 and token.get('y',1)<.17 and 'bottom' in token]
     candidates=set()
     for header in headers:
@@ -733,6 +843,37 @@ def intro_entry_cost(tokens):
     return None
 
 
+def profile_mode(label, *, selector=False):
+    text=re.sub(r'\s+', '', unicodedata.normalize('NFKC', str(label or ''))).casefold()
+    if text in ('排位','排位赛','排位賽','ranked','rankedleagues'):return 'ranked'
+    if text in ('匹配','非排位','非排位赛','unranked','三人赛','双人赛','trios','duos','活动','活动模式','外卡','wildcard','限时模式','混合模式'):return 'overall'
+    # An OCR blend such as “排位天机” is evidence of neither tab.
+    if selector and re.fullmatch(r'[\w\-·]{2,32}',text) and not text.startswith(
+            ('排位','排魏','rank','unknown','选择')):return 'overall'
+    return 'unknown'
+
+
+def snapshot_profile_mode(profile):
+    if profile.get('profile_mode')=='unknown':return 'unknown'
+    return profile_mode(profile.get('mode_label'),selector=bool(profile.get('selected_season')))
+
+
+def profile_selector(tokens):
+    # Both panels have selectors. Only the right-hand season selector describes seasonal stats.
+    row=sorted((t for t in tokens if .65<t['x']<.97 and .14<t['y']<.20),key=lambda t:t['x'])
+    for first in row:
+        first_text=unicodedata.normalize('NFKC',first['text']).strip()
+        if not re.match(r'^第?\s*\d+\s*[赛賽]季|^season\s+\d+',first_text,re.I):continue
+        line=' '.join(t['text'] for t in row if t['x']>=first['x'] and abs(t['y']-first['y'])<=.012)
+        line=unicodedata.normalize('NFKC',line).strip()
+        found=re.fullmatch(r'(?:第?\s*(\d{1,3})\s*[赛賽]季|Season\s+(\d{1,3}))\s*[:：\-]?\s*(.*?)\s*',line,re.I)
+        if found:
+            label=found[3].strip(' ▾▼⌄');mode=profile_mode(label,selector=True)
+            if any(t.get('score',1)<.82 for t in row if t['x']>=first['x'] and abs(t['y']-first['y'])<=.012):mode='unknown'
+            return {'selected_season':'S'+(found[1] or found[2]),'mode_label':label or None,'profile_mode':mode}
+    return {'selected_season':None,'mode_label':None,'profile_mode':'unknown'}
+
+
 def parse_profile(tokens):
     def text(t):return unicodedata.normalize('NFKC',t['text']).replace(' ','')
     def number(value):
@@ -745,8 +886,6 @@ def parse_profile(tokens):
         found=[t for t in tokens if left<=t['x']<right and top<=t['y']<bottom and number(t['text']) is not None]
         return number(found[0]['text']) if found else None
     header=next((t['text'] for t in tokens if .35<t['x']<.6 and .075<t['y']<.14),None)
-    season=next((re.search(r'第?(\d+)赛季',text(t)) for t in tokens if .65<t['x'] and .14<t['y']<.20 and '赛季' in text(t)),None)
-    mode=next((t['text'] for t in tokens if .34<t['x']<.63 and .14<t['y']<.20),None)
     sections={}
     for key,offset in [('lifetime',0),('season',.333)]:
         stats={k:value_at(a+offset,b+offset,.25,.29) for k,a,b in [('matches',.35,.44),('wins',.45,.54),('top5',.55,.64)]}
@@ -778,7 +917,7 @@ def parse_profile(tokens):
     prestige= fraction_in(.08,.15,.53,.59)
     career=fraction_in(.16,.28,.53,.59)
     xp=fraction_in(.46,.58,.30,.36)
-    return {'kind':'profile','name':header,'mode_label':mode,'selected_season':'S'+season[1] if season else None,
+    return {'kind':'profile','name':header,**profile_selector(tokens),
             'account_level':level,'prestige':prestige[0],'prestige_max':prestige[1],'career_level':career[0],
             'career_level_max':career[1],'xp':xp[0],'xp_next':xp[1],**sections,'warnings':[]}
 
@@ -788,9 +927,11 @@ def is_training_text(text):
 
 
 def detect_mode(text):
-    if re.search(r'排位赛|排位联赛|積分賽|参赛花费|赢得的排位',text):return 'ranked'
-    if re.search(r'团队死斗|团队死亡竞赛|控制模式|封锁|混合模式|限时|活动模式|军火库|武装危机|捉迷藏',text):return 'event'
-    if re.search(r'三人赛|双人赛|单人赛|普通匹配',text):return 'casual'
+    text=unicodedata.normalize('NFKC',text)
+    # Navigation tabs can still say 排位 while an event is selected.
+    if re.search(r'外卡|WILDCARD|团队死斗|团队死亡竞赛|控制模式|封锁|混合模式|限时|活动模式|军火库|武装危机|捉迷藏',text,re.I):return 'event'
+    if re.search(r'三人赛|双人赛|单人赛|普通匹配|TRIOS|DUOS',text,re.I):return 'casual'
+    if re.search(r'排位赛|排位賽|排位联赛|積分賽|参赛花费|赢得的排位|RANKED',text,re.I):return 'ranked'
     return None
 
 
@@ -852,6 +993,8 @@ def parse_summary(tokens):
         players.append(player)
     placement,squad_kills=parse_summary_header(tokens)
     summary={'kind':'summary','placement':placement,'squad_kills':squad_kills,'players':players}
+    mode=detect_mode('\n'.join(t['text'] for t in tokens if t.get('y',1)<.17))
+    if mode:summary['mode']=mode
     return {**summary,'warnings':summary_warnings(summary)}
 
 
@@ -1079,6 +1222,28 @@ def parse_hud(tokens):
             values.append(int(nums[0]))
     result = {'kind':'hud','kills':None,'assists':None,'participation':None,'damage':None,
               'warnings':['局内快照，不计入已结算战绩']}
+    mode=detect_mode('\n'.join(t['text'] for t in tokens if t.get('y',1)<.17))
+    if mode:result['mode']=mode
     if len(values)==4:
         result.update(zip(('kills','assists','participation','damage'), values))
     return result
+
+
+def hud_text_counters(tokens):
+    """Map only isolated digits on the HUD counter row, in strip coordinates."""
+    row=[t for t in tokens if t.get('score',0)>=.90 and .20<=t['y']<=.65
+         and .08<=t['x']<=.72 and re.fullmatch(r'[0-9]{1,5}',t['text'])]
+
+    def unique(left,right,maximum):
+        values={int(t['text']) for t in row if left<=t['x']<=right and int(t['text'])<=maximum}
+        return values.pop() if len(values)==1 else None
+
+    damage=unique(.55,.69,99999)
+    kills=unique(.11,.195,99)
+    assists=unique(.235,.295,99)
+    participation=unique(.36,.415,99)
+    # The event HUD omits participation and shifts the first two boxes right.
+    event_kills,event_assists=unique(.30,.345,99),unique(.415,.46,99)
+    if kills is None and assists is None and event_kills is not None and event_assists is not None:
+        return [event_kills,event_assists,None,damage]
+    return [kills,assists,participation,damage]

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -16,18 +17,35 @@ internal static class WindowsSetup
     private static extern int MessageBox(IntPtr window, string message, string title, uint type);
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        string target = null;
+        bool restartOnFailure = false;
         try
         {
             string programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                            "Programs");
-            string target = Path.Combine(programs, AppName);
+            target = Path.Combine(programs, AppName);
             var assembly = Assembly.GetExecutingAssembly();
             var version = assembly.GetName().Version;
-            if (MessageBox(IntPtr.Zero, "安装或升级 " + WindowTitle + " " + version.ToString(3) + "？\n\n" +
-                           "程序目录：" + target + "\n记录保存在 Windows 的「文档」文件夹。", WindowTitle, 0x21) != 1)
-                return 0;
+            bool automatic = args.Length > 0;
+            Version from = null;
+            if (automatic)
+            {
+                int parentPid;
+                if (args.Length != 4 || args[0] != "--apply-update" || !Int32.TryParse(args[1], out parentPid) ||
+                    parentPid <= 0 || !Version.TryParse(args[2], out from) || from.Build < 0 || from.Revision >= 0 ||
+                    args[3] != version.ToString(3) || new Version(from.Major, from.Minor, from.Build, 0) >= version)
+                    throw new InvalidOperationException("安装包版本与更新请求不符，请从发布页下载完整安装包。");
+                WaitForApplication(parentPid, target);
+                restartOnFailure = true;
+            }
+            else
+            {
+                if (MessageBox(IntPtr.Zero, "安装或升级 " + WindowTitle + " " + version.ToString(3) + "？\n\n" +
+                               "程序目录：" + target + "\n记录保存在 Windows 的「文档」文件夹。", WindowTitle, 0x21) != 1)
+                    return 0;
+            }
 
             bool available;
             using (var marker = new Mutex(false, @"Local\AftermatchDesktop", out available))
@@ -35,7 +53,18 @@ internal static class WindowsSetup
                 if (!available)
                     throw new InvalidOperationException("请完全退出正在运行的尾迹或旧版程序，再重新安装。");
                 using (Stream payload = assembly.GetManifestResourceStream("MatchLogPayload"))
-                    Install(payload, target, version);
+                {
+                    if (automatic)
+                        InstallVerifiedUpdate(payload, target, version, from);
+                    else
+                        Install(payload, target, version);
+                }
+            }
+
+            if (automatic)
+            {
+                Launch(target);
+                return 0;
             }
 
             string message = "安装完成。可从开始菜单打开 DiveTrail。";
@@ -55,8 +84,52 @@ internal static class WindowsSetup
         catch (Exception error)
         {
             MessageBox(IntPtr.Zero, error.Message, WindowTitle, 0x10);
+            if (restartOnFailure && target != null)
+            {
+                try { if (CheckInstallation(target) != null) Launch(target); }
+                catch (Exception) { /* The manual installer remains available. */ }
+            }
             return 1;
         }
+    }
+
+    private static void WaitForApplication(int pid, string target)
+    {
+        Process process;
+        try { process = Process.GetProcessById(pid); }
+        catch (ArgumentException) { return; }
+        using (process)
+        {
+            if (process.HasExited)
+                return;
+            string expected = Path.Combine(target, "runtime", "pythonw.exe");
+            if (!String.Equals(process.MainModule.FileName, expected, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("无法核对正在退出的尾迹进程。");
+            if (!process.WaitForExit(30000))
+                throw new InvalidOperationException("尾迹尚未完全退出，请稍后重新更新。");
+        }
+    }
+
+    private static bool ApexRunning()
+    {
+        foreach (string name in new[] { "r5apex", "r5apex_dx12" })
+        {
+            Process[] processes = Process.GetProcessesByName(name);
+            bool running = processes.Length != 0;
+            foreach (Process process in processes)
+                process.Dispose();
+            if (running)
+                return true;
+        }
+        return false;
+    }
+
+    private static void Launch(string target)
+    {
+        var start = new ProcessStartInfo(Path.Combine(target, AppName + ".exe"));
+        start.WorkingDirectory = target;
+        start.UseShellExecute = false;
+        using (Process process = Process.Start(start)) { }
     }
 
     private static Version CheckInstallation(string folder)
@@ -72,7 +145,22 @@ internal static class WindowsSetup
         return version;
     }
 
+    private static void InstallVerifiedUpdate(Stream payload, string target, Version version, Version from)
+    {
+        Version current = CheckInstallation(target);
+        if (current == null || current.ToString(3) != from.ToString(3))
+            throw new InvalidOperationException("本机安装版本已变化，请从尾迹重新发起更新。");
+        if (ApexRunning())
+            throw new InvalidOperationException("Apex 已启动，暂缓更新。退出游戏后可重新更新。");
+        InstallPayload(payload, target, version, true);
+    }
+
     private static void Install(Stream payload, string target, Version version)
+    {
+        InstallPayload(payload, target, version, false);
+    }
+
+    private static void InstallPayload(Stream payload, string target, Version version, bool automatic)
     {
         if (payload == null)
             throw new InvalidDataException("安装程序缺少文件，请重新下载。");
@@ -102,6 +190,8 @@ internal static class WindowsSetup
                 throw new InvalidDataException("安装包缺少必要文件，请重新下载。");
             File.WriteAllText(Path.Combine(staging, Marker), version.ToString());
 
+            if (automatic && ApexRunning())
+                throw new InvalidOperationException("Apex 已启动，暂缓更新。退出游戏后可重新更新。");
             if (current != null)
                 Directory.Move(target, previous);
             try { Directory.Move(staging, target); }

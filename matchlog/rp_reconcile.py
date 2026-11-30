@@ -80,7 +80,8 @@ def verify_rank(match, rank):
                                counts.get('participation'),entry_cost=fee,bonus=details['bonus_rp'],
                                split=match.get('split','1'))
     rule_value=estimate['value'] if estimate else None
-    if ((tally is not None and tally!=value) or (rule_value is not None and rule_value!=value)
+    rounded_agreement=(rule_value is not None and tally==value and value is not None and abs(rule_value-value)==.5)
+    if ((tally is not None and tally!=value) or (rule_value is not None and rule_value!=value and not rounded_agreement)
             or (start_fee is not None and details.get('entry_cost') is not None and start_fee!=fee)):
         state='conflict'
     elif tally is not None or rule_value is not None:

@@ -4,9 +4,11 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import threading
+from matchlog.image_storage import read_gray_template
 
 HERO_BOXES=[(.035,.748,.065,.795),(.034,.804,.067,.854),(.045,.897,.085,.95)]
 NAME_BOXES=[(.071,.749,.205,.780),(.071,.804,.225,.839),(.089,.895,.215,.928)]
+REFERENCE_REVISION='261130'
 LABELS={'vantage':'万蒂奇','loba':'罗芭','pathfinder':'探路者','crypto':'密客',
         'bangalore':'班加罗尔','ash':'艾许','alter':'变幻','caustic':'侵蚀','wraith':'恶灵',
         'lifeline':'命脉','seer':'希尔','conduit':'导管','mad-maggie':'疯玛吉',
@@ -70,6 +72,28 @@ class HeroSamples:
             self._write(entries)
         return True
 
+    def recognize_unconfirmed(self, entries, data_root):
+        """Return provisional labels without training on the resulting guesses."""
+        from PIL import Image
+        from matchlog.media_paths import existing_media_path
+
+        recognizer=HeroRecognizer()
+        candidates={}
+        for ident,row in entries.items():
+            if row.get('hero') or len(ident)!=20 or any(c not in '0123456789abcdef' for c in ident):
+                continue
+            path=existing_media_path(data_root,self.folder/(ident+'.png'))
+            if not path:
+                continue
+            try:
+                with Image.open(path) as portrait:
+                    hero=recognizer.identify(portrait)
+            except (OSError,ValueError):
+                continue
+            if hero:
+                candidates[ident]=hero
+        return candidates
+
 
 class HeroRecognizer:
     def __init__(self, samples=None):
@@ -91,12 +115,12 @@ class HeroRecognizer:
         for path in folder.glob('*/*.png'):
             key=path.parent.name
             if key not in LABELS or path.relative_to(folder).as_posix() in excluded:continue
-            image=cv2.imread(str(path),cv2.IMREAD_GRAYSCALE)
+            image=read_gray_template(path)
             if image is not None:self.references.setdefault(LABELS[key],[]).append(cv2.resize(image,(40,40))[6:35,8:33])
         if self.samples:
             for ident,row in self.samples.entries().items():
                 if row.get('hero') and len(ident)==20 and all(c in '0123456789abcdef' for c in ident):
-                    image=cv2.imread(str(self.samples.folder/(ident+'.png')),cv2.IMREAD_GRAYSCALE)
+                    image=read_gray_template(self.samples.folder/(ident+'.png'))
                     if image is not None:self.references.setdefault(canonical_hero(row['hero']),[]).append(cv2.resize(image,(40,40))[6:35,8:33])
             self._sample_version=self.samples.index.stat().st_mtime_ns if self.samples.index.exists() else None
 

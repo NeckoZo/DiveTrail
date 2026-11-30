@@ -13,6 +13,15 @@ FALLBACK_SOURCE = 'https://apexlegendsstatus.com/current-map'
 USER_AGENT = 'MatchLog/0.19 map rotation'
 MODES = ('ranked', 'pubs', 'mixtape')
 
+from pathlib import Path
+MAP_CATALOG = json.loads((Path(__file__).resolve().parents[1]/'ui/map-catalog.json').read_text(encoding='utf8'))
+_MAP_LABELS = {name.casefold():row[1] for row in MAP_CATALOG for name in (row[0],row[1],*row[3:])}
+
+
+def map_label(name):
+    if not name:return None
+    return _MAP_LABELS.get(name.strip().casefold(),name if re.search(r'[\u3400-\u9fff]',name) else '地图待识别')
+
 
 def parse_rotation(data):
     if not isinstance(data, dict) or data.get('v') != 1:
@@ -85,6 +94,19 @@ class MapRotation:
         self._offset = 0
         self._last_attempt = -float('inf')
         self._error = False
+
+    def map_at(self, mode, timestamp):
+        """Use already-fetched rotation data only when its interval covers the game."""
+        key = {'ranked': 'ranked', 'casual': 'pubs'}.get(mode)
+        if key is None:
+            return None
+        with self._lock:
+            if self._error:
+                return None
+            slots = self._modes.get(key, {})
+            matches = {entry['map'] for entry in slots.values()
+                       if entry['start'] <= timestamp < entry['end']}
+        return next(iter(matches)) if len(matches) == 1 else None
 
     def fetch(self):
         with self._lock:

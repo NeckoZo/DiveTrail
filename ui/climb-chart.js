@@ -13,6 +13,15 @@ const ClimbChart=(()=>{
    if(indices.length<=count)return points;
    const start=indices[indices.length-count];return points.slice(start>0&&!points[start-1].match_id?start-1:start);
  }
- return {segments,select};
+ function nearestIndex(points,x,coordinate){
+   let low=0,high=points.length-1;
+   while(low<high){
+     const mid=(low+high)>>1;
+     if(x>(coordinate(points[mid])+coordinate(points[mid+1]))/2)low=mid+1;
+     else high=mid;
+   }
+   return low;
+ }
+ return {segments,select,nearestIndex};
 })();
 if(typeof module!=='undefined')module.exports=ClimbChart;

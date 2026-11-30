@@ -11,7 +11,7 @@ import time
 
 CHINA = timezone(timedelta(hours=8))
 PHASES = {
-    'hud': '局内', 'lobby': '大厅', 'lobby_candidate': '大厅候选', 'settlement': '结算',
+    'hud': '局内', 'inventory':'物品栏', 'lobby': '大厅', 'lobby_candidate': '大厅候选', 'settlement': '结算',
     'summary': '战绩总结', 'rank': '排位分数', 'rank_overview': '排位目标',
     'death_recap': '死亡回放', 'postmatch': '结算切页', 'spectator': '观战', 'profile': '个人资料',
     'training': '靶场', 'intro': '排位倒计时', 'legend_select': '英雄选择', 'loading': '等待进入对局',
@@ -64,6 +64,9 @@ EVENTS = {
     'profile_ready': '建档 · 已找到昵称，等待确认',
     'profile_timeout': '建档 · 识别超时，可手动填写',
     'profile_capture_error': '建档 · 未取得有效游戏画面',
+    'profile_changed': '昵称待确认 · 当前档案继续采集',
+    'profile_locked': '已按锁定档案确认游戏昵称',
+    'profile_resolved': '昵称核对完成 · 继续记录',
     'retry_saved': '已请求重识别原图',
     'open_round': '排位倒计时已记录',
 }

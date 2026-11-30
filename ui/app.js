@@ -15,11 +15,11 @@ const dateKey=v=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:
 const localTimeInput=v=>v?new Date(new Date(v).getTime()+8*3600000).toISOString().slice(0,16):'';
 const modeName=v=>({ranked:'排位',casual:'匹配',event:'活动'})[v]||'待识别';
 const avg=values=>values.length?values.reduce((a,b)=>a+b,0)/values.length:null;
-const checks=['auto_season','start_on_login','debug_mode','low_impact','auto_cleanup','reduce_motion','show_hero_board','sound_end_enabled','sound_summary_enabled','sound_rank_enabled'];
+const checks=['auto_update','lock_profile_id','auto_season','start_on_login','debug_mode','low_impact','auto_cleanup','reduce_motion','show_hero_board','sound_end_enabled','sound_summary_enabled','sound_rank_enabled'];
 const retentionFields=['cleanup_temporary_days','cleanup_review_days','cleanup_original_days','highlight_days'];
 const highlightDefaults={highlight_kills:5,highlight_team_kills:10,highlight_damage:1500,highlight_rp:200};
 const friendFields=['friend_one','friend_two'];
-const defaults={self_name:'',friends:[],season:'S31',split:'1',game_mode:'ranked',theme:'dark',auto_switch:false,auto_season:true,start_on_login:false,debug_mode:true,low_impact:false,auto_cleanup:true,cleanup_temporary_days:1,cleanup_review_days:2,cleanup_original_days:3,highlight_days:0,...highlightDefaults,reduce_motion:false,show_hero_board:true,settlement_tone:'rank',sound_end_enabled:true,sound_summary_enabled:true,sound_rank_enabled:true};
+const defaults={self_name:'',friends:[],season:'S31',split:'1',game_mode:'ranked',theme:'dark',auto_update:false,lock_profile_id:false,auto_switch:false,auto_season:true,start_on_login:false,debug_mode:true,low_impact:false,auto_cleanup:true,cleanup_temporary_days:1,cleanup_review_days:2,cleanup_original_days:3,highlight_days:0,...highlightDefaults,reduce_motion:false,show_hero_board:true,settlement_tone:'rank',sound_end_enabled:true,sound_summary_enabled:true,sound_rank_enabled:true};
 let state={config:{...defaults},matches:[],teammates:[],running:false,runtime:{},rank_progress:{points:[],current:null,total_rp:null},profile:null};
 let view='overview',filter='all',currentMatch=null,lastSerialized='',toastTimer,stateEpoch=0,pendingMutations=0,pollRevision=null;
 let refreshInFlight=null,queuedForcedRefresh=null;
@@ -27,28 +27,27 @@ let heroBag=[],heroCatalog=null,currentHero=null,currentArt=null,heroLoad=0,skin
 const portraitIds=new Map();
 const heroArtCycles=new Map();
 let selectedPlayer='',heroMatchFilter=null;
+let heroSort={key:'games',direction:'descending'};
 let profileChangeShown=null,firstRunShown=false,whatsNewShown=null,whatsNewOpening=false;
+let profileSnapshotSeason=null,profileSnapshotOwner='';
 let mergeDraft=null,mergeBusy=null,mergeRevision=0,retryBusy=false;
 const own=m=>m.summary?.players?.find(p=>norm(p.name)===norm(state.config.self_name));
 const validDelta=m=>m.rank?.delta!=null;
-const effectiveRp=m=>usesRP(m)?m.rank?.delta??m.hud_rp_evidence?.value??null:null;
+const effectiveRp=m=>m.mode==='ranked'?('display_rp' in m?m.display_rp:(m.rank?.delta??m.hud_rp_evidence?.value??null)):null;
 function matchRp(m, detail=false){
   const value=effectiveRp(m);
   return value==null?'—':`${signed(value)}${detail?' RP':''}`;
 }
 const pendingTime=m=>m.record_origin==='upload'&&!m.time_corrected;
 const pendingTimeLabel=(m,now=Date.now())=>pendingTime(m)&&now-m.created*1000<86400000;
+const placementLabel=m=>m.summary?.placement!=null?'#'+m.summary.placement:Number.isInteger(m.snapshot_squads_remaining)?'前 '+m.snapshot_squads_remaining:'—';
 const placeClass=n=>Number.isInteger(n)&&n>=1&&n<=5?'place-'+n:'';
 const heroName=v=>v==='Axle'?'艾瑟儿':v||'—';
 const usesRP=m=>!['casual','event'].includes(m.mode);
 const winCount=(wins,placementGames)=>placementGames ? `${fmt(wins,0)} 场` : '—';
-const complete=m=>m.status?.complete??(m.record_source!=='last_snapshot'&&m.summary?.placement!=null&&m.summary?.players?.length===3&&!!own(m)&&m.summary.players.every(p=>p.name&&['kills','assists','knocks','damage'].every(k=>p[k]!=null))&&(['casual','event'].includes(m.mode)||validDelta(m)));
+const complete=m=>m.status?.complete===true;
 function statusCode(m){
-  if(m.status?.code==='ongoing')return 'ongoing';
-  if(m.record_source==='last_snapshot'||m.status?.snapshot||(m.mode==='ranked'&&m.rank?.delta==null&&Number.isInteger(m.hud_rp_evidence?.value)))return 'snapshot';
-  if(m.status?.code)return m.status.code;
-  if(m.status?.label==='进行中')return 'ongoing';
-  return complete(m)?'recorded':'incomplete';
+  return m.status?.code||(complete(m)?'recorded':'incomplete');
 }
 function statusLabel(m){
   const status=visibleStatus(m);
@@ -93,7 +92,7 @@ function toast(message,error=false,undo=null){
 }
 async function call(method,...args){
   if(!window.pywebview?.api)throw new Error('请在桌面版操作');
-  const mutation=!['state','poll_state','evidence','backup_evidence','capture_evidence','hero_gallery','hero_artwork','capture_diagnostics','map_rotation','cloud_log_admin_status','export_cloud_diagnostics'].includes(method);
+  const mutation=!['state','poll_state','evidence','backup_evidence','capture_evidence','hero_gallery','hero_artwork','capture_diagnostics','map_rotation','cloud_log_admin_status','export_cloud_diagnostics','check_release_update','start_release_update','release_update_status'].includes(method);
   if(mutation){stateEpoch++;pendingMutations++;}
   try{return await window.pywebview.api[method](...args);}finally{if(mutation)pendingMutations--;}
 }
@@ -175,7 +174,7 @@ async function chooseHero(){
   if(!image){
     try{
       const publicArt=globalThis.document?.documentElement?.dataset?.artwork==='public';
-      image=await decodeHeroArt(publicArt?'assets/brand/divetrail-mark.svg':`assets/heroes/illustrations/${hero.id}.png`);
+      image=await decodeHeroArt(publicArt?`assets/heroes/references/${hero.id}/roster.png`:`assets/heroes/illustrations/${hero.id}.png`);
       if(publicArt)image.classList.add('fallback-art');
     }
     catch{image=await decodeHeroArt('assets/brand/divetrail-mark.svg');image.classList.add('fallback-art');}
@@ -223,6 +222,15 @@ function initHeroCard(){
   if(window.pywebview?.api||!window.chrome?.webview)start();
   else window.addEventListener('pywebviewready',start,{once:true});
 }
+function renderWindowControls(){
+  const maximize=$('[data-window="maximize"]');
+  if(maximize){
+    const caption=state.runtime?.window_maximized?'还原':'最大化';
+    maximize.toggleAttribute('data-maximized',!!state.runtime?.window_maximized);
+    maximize.setAttribute('aria-label',caption);
+    maximize.title=caption;
+  }
+}
 function render(){
   const c={...defaults,...state.config};state.config=c;applyTheme(c.theme);
   document.documentElement.classList.toggle('reduce-motion',!!c.reduce_motion);
@@ -237,8 +245,12 @@ function render(){
   $('#profile-notice-message').textContent=!c.self_name?'识别排位大厅中的游戏昵称和分数，或直接手动填写游戏 ID。':`有 ${unassigned} 局旧记录的归属待确认，暂未计入当前档案。`;
   $('#profile-setup').hidden=!!c.self_name;
   $('#season-caption').textContent=`${c.season} / ${String(c.split).padStart(2,'0')}`;
-  renderCaptureStatus();
+  renderWindowControls();renderCaptureStatus();
   renderRank();renderOverview();renderMatches();renderRecovery();renderProfile();
+  if($('#detail-dialog').open&&currentMatch&&!$('#save-edit')){
+    const updated=state.matches.find(m=>m.id===currentMatch.id);
+    if(!updated)$('#detail-dialog').close();else if(JSON.stringify(updated)!==JSON.stringify(currentMatch))showDetails(updated.id);
+  }
   if(view==='teammates')renderPlayerHeroes();
   if(view==='maps')MapView.render(state);
 }
@@ -275,18 +287,18 @@ function recognitionStatus(work, completion){
 function renderCaptureStatus(){
   const r=state.runtime||{},configured=!!state.config.self_name,profileChange=!!r.profile_change;
   $('#record-control').textContent=!configured?'设置档案':state.running?'暂停记录':'继续记录';
-  $('#capture-state').textContent=!configured?'等待设置档案':profileChange?'待核对档案':state.running?(r.location&&r.location!=='待识别'?r.location:'正在检测'):'已暂停';
-  const progress=configured&&!profileChange?recognitionStatus(r.recognition,r.capture_completion):null;
+  $('#capture-state').textContent=!configured?'等待设置档案':state.running?(r.location&&r.location!=='待识别'?r.location:'正在检测'):'已暂停';
+  const progress=configured?recognitionStatus(r.recognition,r.capture_completion):null;
   const meter=$('#recognition-progress'),step={queued:1,reading:2}[r.recognition?.stage];
   meter.hidden=!progress||!step;
   if(step){meter.value=step;meter.setAttribute('aria-valuetext',progress?.text||'');}
-  const message=(!configured?'确认游戏昵称后开始记录':profileChange?'确认昵称后恢复采集':r.error?r.message||'采集待检查':progress?.text||r.hotkey_error||r.stage||'等待 Apex')+(!progress&&state.record_audit?.state==='checking'?' · 核对24h':'');
+  const message=(!configured?'确认游戏昵称后开始记录':r.error?r.message||'采集待检查':progress?.text||r.hotkey_error||r.stage||'等待 Apex')+(profileChange?' · 昵称待核对':'')+(!progress&&state.record_audit?.state==='checking'?' · 核对24h':'');
   const status=$('#capture-message');
   if(status.textContent!==message)status.textContent=message;
   status.title=r.error?message:progress?.title||message;
   status.hidden=configured&&!profileChange&&!r.error&&!progress&&!r.hotkey_error
     &&state.record_audit?.state!=='checking'&&!!r.location&&message===r.location;
-  $('#capture-dot').className=profileChange||r.error||r.hotkey_error?'error':configured&&state.running?'running':'';
+  $('#capture-dot').className=r.error||r.hotkey_error?'error':configured&&state.running?'running':'';
   renderProfileSetup(r.profile_scan);
   renderProfileChange(r.profile_change);
 }
@@ -302,7 +314,8 @@ function renderRankValue(id,value,format=fmt){
 }
 function renderRank(){
   const current=state.rank_progress?.current;
-  const latest=state.matches.find(m=>(m.mode||'ranked')==='ranked'&&validDelta(m));
+  const latest=state.matches.find(m=>m.status?.code!=='ongoing'&&!pendingTime(m)&&effectiveRp(m)!=null);
+  const latestScore=latest?effectiveRp(latest):null;
   const known=Number.isFinite(current?.progress)&&Number.isFinite(current?.capacity)&&current.capacity>0;
   $('#rank-name').textContent=current?.rank||'—';
   renderRankValue('rank-progress',current?.progress??null,value=>fmt(value,0));
@@ -316,19 +329,20 @@ function renderRank(){
   const tiers=[['钻石','diamond'],['白金','platinum'],['铂金','platinum'],['黄金','gold'],['白银','silver'],['青铜','bronze'],['大师','master'],['猎杀','apexpredator']];
   const key=tiers.find(([name])=>current?.rank?.includes(name))?.[1]||'rookie',div=current?.rank?.match(/\b(IV|III|II|I)\b/)?.[1]||'I';
   const icon=$('#rank-icon'),path=`assets/ranks/${key}-${({I:1,II:2,III:3,IV:4})[div]}.png`;
-  if(document.documentElement.dataset.artwork!=='public'&&icon.dataset.requested!==path){
+  if(icon.dataset.requested!==path){
     icon.dataset.requested=path;
     icon.src=path;
   }
   icon.alt=current?.rank||'段位待采集';
   icon.parentElement.dataset.tier=key;
-  $('#rank-source').textContent=current?(current.estimated?'缓存推算':({lobby:'大厅',manual:'手动校准',settlement:'结算',upload:'补录',initial:'缓存'})[current.source]||'缓存'):'待采集';
+  $('#rank-source').textContent=current?(current.missing_rp?'待校准':current.used_hud?'快照推算':current.estimated?'推算':({lobby:'大厅',manual:'手动校准',settlement:'结算',upload:'补录',initial:'缓存'})[current.source]||'缓存'):'待采集';
   const cachedAt=current?.cache?.captured_at;
-  const rpOrigin=current?.estimated?'按已记录的排位数据推算':current?'由游戏段位及分数换算':'等待采集排位大厅或经验值';
+  const rpOrigin=current?.missing_rp?'按已知记分推算，部分对局未取得 RP':current?.used_hud?'含最后快照 RP，等待大厅或分数页校准':current?.estimated?'按已记录的排位数据推算':current?'由游戏段位及分数换算':'等待采集排位大厅或分数页';
   $('#rank-cache-time').textContent=cachedAt?`${rpOrigin} · ${current.source==='upload'?'导入':current.estimated||current.cache.historical?'缓存':'更新'} ${clock(cachedAt)}`:rpOrigin;
   renderRankValue('total-rp-value',state.rank_progress?.total_rp??current?.total_rp??null,value=>fmt(value,0));
-  renderRankValue('latest-delta-value',latest?.rank?.delta??null,value=>signed(value==null?null:Math.round(value)));
-  $('#latest-delta').className=tone(latest?.rank?.delta);
+  renderRankValue('latest-delta-value',latestScore,value=>signed(value==null?null:Math.round(value)));
+  $('#latest-delta').className=tone(latestScore);
+  $('#latest-delta').title=latest?.display_rp_source||'尚无已记分的排位';
 }
 $('#rank-icon').addEventListener('error',event=>{
   const icon=event.currentTarget;
@@ -343,7 +357,7 @@ function recentMatches(now,hours){
 }
 function overviewScope(now=Date.now()){
   const scope=MatchLogOverview.range(state.matches,overviewRange,now);
-  const ranked=scope.rows.filter(m=>(m.mode||'ranked')==='ranked');
+  const ranked=scope.rows.filter(m=>m.mode==='ranked');
   const deltas=ranked.filter(m=>effectiveRp(m)!=null);
   let best=null;
   for(const match of scope.rows){
@@ -358,6 +372,7 @@ function overviewScope(now=Date.now()){
 function renderOverview(){
   const scope=overviewScope();
   renderMetrics(scope);renderChart(scope);renderFriends(scope);renderPerformance(scope);
+  refreshOpenShare(scope);
   $('#recent-count').textContent=`/ ${String(scope.rows.length).padStart(2,'0')}`;
   $('#recent-table').innerHTML=table(scope.rows.slice(0,10));
 }
@@ -369,7 +384,7 @@ function renderPerformance(scope){
     ${line('最高伤害',fmt(best?.damage),best?esc(heroName(best.hero))+(best.placement?` · 第 ${best.placement} 名`:''):'暂无伤害')}
     ${line('千伤局',`${data.highDamage} <small>/ ${data.damageGames} 局</small>`,data.median==null?'暂无伤害':`伤害中位数 ${fmt(data.median)}`)}
     ${line('排位盈亏',`<span class="positive">${data.up}</span> <small>上分</small> · <span class="negative">${data.down}</span> <small>掉分</small>`,`${data.scored} 局有 RP`)}
-    ${line('常用阵容',data.roster?esc(data.roster.names.join(' · ')):'—',data.roster?`同阵容 ${data.roster.count} 局`:'等待三人英雄齐全')}
+    ${line('常用阵容',data.roster?data.roster.names.map(name=>`<span class="insight-legend">${esc(name)}</span>`).join(''):'—',data.roster?`同阵容 ${data.roster.count} 局`:'等待三人英雄齐全')}
   </div>`:'';
 }
 
@@ -396,7 +411,7 @@ function renderMetrics(scope=overviewScope()){
   const counts={recorded:0,incomplete:0,snapshot:0};
   for(const match of daily)counts[statusCode(match)]++;
   const note=`${counts.snapshot} 局来自最后快照`;
-  const items=[['已记对局',daily.length,'局',note],['净变化',signed(net),'RP',rpNote,tone(net)],['场均伤害',fmt(avg(damage.map(p=>p.damage))),'',`${damage.length} 局`],['平均排名',fmt(avg(placed.map(m=>m.summary.placement))),'名',`吃鸡 ${winCount(wins,placed.length)}`],['场均击杀',fmt(avg(kills.map(p=>p.kills)),2),'',`场均助攻 ${fmt(avg(assists.map(p=>p.assists)),2)} · ${kills.length} 局`]];
+  const items=[['已记对局',daily.length,'局',note],['净变化',signed(net),'RP',rpNote,tone(net)],['场均伤害',fmt(avg(damage.map(p=>p.damage))),'',`${damage.length} 局`],['平均排名',fmt(avg(placed.map(m=>m.summary.placement))),'名',`吃鸡 ${winCount(wins,placed.length)}`],['场均击杀',fmt(avg(kills.map(p=>p.kills)),2),'',`场均助攻 ${fmt(avg(assists.map(p=>p.assists)),2)} · ${kills.length===assists.length?`${kills.length} 局`:`击杀 ${kills.length} 局 / 助攻 ${assists.length} 局`}`]];
   $('#metrics-title').textContent=`${scope.label}表现`;
   $('#metrics-caption').textContent=`${clock(start)} — ${clock(now)}`;
   const signature=JSON.stringify(items);
@@ -439,15 +454,19 @@ function rpDetail(rank){
 }
 function resizeChartText(){const svg=$('#chart svg');if(!svg)return;const scale=svg.clientWidth/570;if(!scale)return;$('#chart').style.setProperty('--chart-font',14/scale+'px');$('#chart').style.setProperty('--chart-endpoint-font',13/scale+'px');}
 function renderChart(scope=overviewScope()){
-  const width=$('#chart').clientWidth||400,graphPx=innerHeight<=750?108:Math.max(122,Math.min(185,Math.round(width*.29))),height=Math.round(graphPx*570/width),bottom=height-29,plotHeight=bottom-15;
-  const selected=MatchLogOverview.points(state.climb_points||state.rank_progress?.points||[],scope,state.config.split);
-  const signature=JSON.stringify([selected,overviewRange,state.config.theme,width,graphPx]);if(renderChart.signature===signature)return;renderChart.signature=signature;
+  const width=$('#chart').clientWidth||400;
+  const graphPx=Math.round(Math.max(136,Math.min(222,width*.34,innerHeight*.205)));
+  const height=Math.round(graphPx*570/width),bottom=height-29,plotHeight=bottom-15;
+  const absolute=MatchLogOverview.points(state.climb_points||state.rank_progress?.points||[],scope,state.config.split);
+  const relative=scope.scored>0&&!absolute.some(p=>p.match_id&&Number.isFinite(p.value));
+  const selected=relative?MatchLogOverview.relativePoints(scope.rows,effectiveRp):absolute;
+  const signature=JSON.stringify([selected,relative,overviewRange,state.config.theme,width,graphPx]);if(renderChart.signature===signature)return;renderChart.signature=signature;
+  $('#chart-unit').hidden=!relative;
+  const rangeChanged=renderChart.range!=null&&renderChart.range!==overviewRange;
+  renderChart.range=overviewRange;
   const points=selected.map((p,i)=>({...p,i})),valid=points.filter(p=>p.value!=null);
-  const count=points.filter(point=>point.match_id).length;
-  const caption=[scope.label,scope.label!=='近 30 局'||count!==30?`${count} 局`:'',valid.length?'虚线为待补分或校准区间':''].filter(Boolean).join(' · ');
-  $('#chart-caption').textContent=caption;
-  $('#chart-caption').title=caption;
   if(!valid.length){
+    renderChart.targets=[];
     $('#chart').innerHTML=`<div class="chart-empty" style="height:${graphPx}px">${scope.rows.length?'这个范围内暂无可用 RP':'这个范围内暂无对局'}</div><div class="chart-tooltip chart-tooltip-spacer" aria-hidden="true"></div>`;
     return;
   }
@@ -457,8 +476,10 @@ function renderChart(scope=overviewScope()){
   const x=p=>left+p.i/Math.max(points.length-1,1)*(552-left),y=p=>bottom-(p.value-min)/span*plotHeight;
   const plotted=valid.map(p=>({...p,x:x(p),y:y(p)}));
   const color=(p,previous)=>p.adjustment?'--gold':p.value<(previous?.value??p.value)?'--red':p.value>(previous?.value??p.value)?'--green':'--muted';
-  const lines=ClimbChart.segments(plotted).map(({from:a,to:b,path})=>`<path d="${path}" fill="none" stroke="var(${color(b,a)})" stroke-width="2.1" ${b.i-a.i>1||b.adjustment||a.split!==b.split?'stroke-dasharray="4 4"':''}/>`).join('');
-  const tip=p=>[p.label||'对局结算',p.at&&!p.time_pending?fullClock(p.at*1000):'时间待确认',`${fmt(p.value)} RP`,p.delta!=null?`${signed(p.delta)} RP`:'',p.adjustment?`校准 ${signed(p.adjustment)} RP`:''].filter(Boolean).join(' · ');
+  const lines=ClimbChart.segments(plotted).map(({from:a,to:b,path})=>`<path d="${path}" fill="none" stroke="var(${color(b,a)})" stroke-width="2.1" ${b.i-a.i>1||b.uncertain||b.from_hud||b.adjustment||a.split!==b.split?'stroke-dasharray="4 4"':''}/>`).join('');
+  const tip=p=>[p.label||'对局结算',p.time_pending?'时间待确认':p.at?detailClock(p.at*1000):'',
+    relative?`累计 ${signed(p.value)} RP`:`${p.uncertain?'约 ':''}${fmt(p.value)} RP`,
+    p.delta!=null?`本局 ${signed(p.delta)} RP`:'',p.adjustment?`校准 ${signed(p.adjustment)} RP`:''].filter(Boolean).join(' · ');
   const ticks=[];for(const p of plotted){if(!p.at||p.time_pending)continue;const label=dateKey(p.at*1000).slice(5).replace('-','/');if(!ticks.some(t=>t.label===label))ticks.push({label,x:p.x});}
   const compactTicks=ticks.length>4?[ticks[0],ticks[Math.floor(ticks.length/2)],ticks.at(-1)]:ticks,shown=[];
   for(const tick of compactTicks)if(!shown.length||tick.x-shown.at(-1).x>=Math.max(58,48*570/width))shown.push(tick);
@@ -466,8 +487,11 @@ function renderChart(scope=overviewScope()){
   const latestPoint=plotted.at(-1),latestKey=JSON.stringify([latestPoint.match_id,latestPoint.at,latestPoint.value]);
   const animate=renderChart.latestKey&&renderChart.latestKey!==latestKey&&!state.config.reduce_motion;
   renderChart.latestKey=latestKey;
-  $('#chart').innerHTML=`<svg class="chart-svg" viewBox="0 0 570 ${height}" style="height:${graphPx}px" role="img" aria-label="上分轨迹">${[0,.5,1].map(f=>`<line x1="${left}" x2="552" y1="${15+plotHeight*f}" y2="${15+plotHeight*f}" stroke="var(--line)" stroke-dasharray="3 5"/><text x="0" y="${19+plotHeight*f}">${Math.round(max-span*f)}</text>`).join('')}${lines}${plotted.map((p,i)=>`<circle class="chart-point${animate&&i===plotted.length-1?' fresh-point':''}" tabindex="0" data-tooltip="${esc(tip(p))}" aria-label="${esc(tip(p))}" cx="${p.x}" cy="${p.y}" r="${radius}" fill="var(${color(p,plotted[i-1])})" stroke="var(--panel)" stroke-width="2"/>`).join('')}${shown.map(t=>`<text class="chart-endpoint" x="${t.x}" y="${height-5}" text-anchor="${t.x>500?'end':'start'}">${t.label}</text>`).join('')}</svg><div class="chart-tooltip" role="status" title="${esc(tip(latestPoint))}">${esc(tip(latestPoint))}</div>`;
-  if(animate)$('#chart svg')?.classList.add('chart-updated');
+  $('#chart').innerHTML=`<svg class="chart-svg" viewBox="0 0 570 ${height}" style="height:${graphPx}px" role="img" aria-label="上分轨迹">${[0,.5,1].map(f=>`<line x1="${left}" x2="552" y1="${15+plotHeight*f}" y2="${15+plotHeight*f}" stroke="var(--line)" stroke-dasharray="3 5"/><text x="0" y="${19+plotHeight*f}">${Math.round(max-span*f)}</text>`).join('')}<g class="chart-lines">${lines}</g><line class="chart-hover-rule" y1="15" y2="${bottom}" hidden/>${plotted.map((p,i)=>`<circle class="chart-point${animate&&i===plotted.length-1?' fresh-point':''}" tabindex="0" data-tooltip="${esc(tip(p))}" aria-label="${esc(tip(p))}" cx="${p.x}" cy="${p.y}" r="${radius}" fill="var(${color(p,plotted[i-1])})" stroke="var(--panel)" stroke-width="2"/>`).join('')}${shown.map(t=>`<text class="chart-endpoint" x="${t.x}" y="${height-5}" text-anchor="${t.x>500?'end':'start'}">${t.label}</text>`).join('')}</svg><div class="chart-tooltip" role="status" title="${esc(tip(latestPoint))}">${esc(tip(latestPoint))}</div>`;
+  renderChart.targets=$$('#chart .chart-point');
+  if(rangeChanged&&!state.config.reduce_motion){
+    $('#chart .chart-lines')?.classList.add('chart-range-lines');
+  }else if(animate)$('#chart svg')?.classList.add('chart-updated');
   resizeChartText();
 }
 
@@ -481,7 +505,7 @@ function friendOverview(r){
       <div><dt>场均击杀</dt><dd>${fmt(r.kills,2)}</dd></div>
       <div><dt>场均助攻</dt><dd>${fmt(r.assists,2)}</dd></div>
       <div><dt>场均伤害</dt><dd>${fmt(r.damage)}</dd></div>
-      <div title="和该队友同场时，你获得的净 RP"><dt>你的同队净 RP</dt><dd class="${tone(delta)}">${signed(delta)}</dd></div>
+      <div title="和该队友同场时，你获得的净 RP"><dt>共同上分</dt><dd class="${tone(delta)}">${signed(delta)}</dd></div>
     </dl></section>`;
 }
 function recentFriendStats(now=Date.now(), matches=recentMatches(now,12)){
@@ -492,7 +516,7 @@ function recentFriendStats(now=Date.now(), matches=recentMatches(now,12)){
     if(key&&key!==self&&!friends.has(key))friends.set(key,displayName(name));
   }
   return Array.from(friends,([key,name])=>{
-    const players=matches.map(m=>m.summary?.players?.find(p=>norm(p.name)===key)).filter(Boolean);
+    const players=matches.filter(m=>m.summary?.players?.some(p=>norm(p.name)===self)).map(m=>m.summary.players.find(p=>norm(p.name)===key)).filter(Boolean);
     return {name,values:['kills','assists','damage'].map(field=>avg(players.map(p=>p[field]).filter(Number.isFinite)))};
   });
 }
@@ -500,7 +524,7 @@ function renderRecentFriends(scope=overviewScope()){
   const rows=recentFriendStats(scope.now,scope.rows);
   $('#friends-recent-title').textContent=`固定队友 · ${scope.label}`;
   $('#friends-recent-content').innerHTML=rows.length?
-    `<table><thead><tr><th scope="col">队友</th><th scope="col">场均击杀</th><th scope="col">场均助攻</th><th scope="col">场均伤害</th><th scope="col">近期伤害</th></tr></thead><tbody>${rows.map(({name,values})=>`<tr><th scope="row">${esc(name)}</th>${values.map((value,i)=>`<td>${fmt(value,i===2?1:2)}</td>`).join('')}<td>${friendDamageTrend(scope.rows,name)}</td></tr>`).join('')}</tbody></table>`:
+    `<table><thead><tr><th scope="col">队友</th><th scope="col">场均击杀</th><th scope="col">场均助攻</th><th scope="col">场均伤害</th><th scope="col">近期伤害</th></tr></thead><tbody>${rows.map(({name,values})=>`<tr><th scope="row">${esc(name)}</th>${values.map((value,i)=>`<td>${fmt(value,i===2?1:2)}</td>`).join('')}<td>${friendDamageTrend(scope.rows.filter(own),name)}</td></tr>`).join('')}</tbody></table>`:
     '<div class="empty-state">在设置里添加固定队友。</div>';
 }
 function friendDamageTrend(matches,name){
@@ -516,12 +540,12 @@ function friendDamageTrend(matches,name){
 }
 function scopedFriends(scope){
   return state.config.friends.filter(Boolean).map(name=>{
-    const matches=scope.rows.filter(m=>m.summary?.players?.some(p=>norm(p.name)===norm(name)));
+    const matches=scope.rows.filter(m=>own(m)&&m.summary.players.some(p=>norm(p.name)===norm(name)));
     const rows=matches.flatMap(m=>m.summary.players.filter(p=>norm(p.name)===norm(name)));
-    const ranked=matches.filter(m=>m.mode==='ranked'&&validDelta(m));
+    const ranked=matches.filter(m=>Number.isFinite(effectiveRp(m)));
     const average=field=>avg(rows.map(p=>p[field]).filter(Number.isFinite));
     return {name,games:matches.length,damage:average('damage'),kills:average('kills'),assists:average('assists'),
-      rp_games:ranked.length,my_rp:ranked.reduce((sum,m)=>sum+m.rank.delta,0)};
+      rp_games:ranked.length,my_rp:ranked.reduce((sum,m)=>sum+effectiveRp(m),0)};
   });
 }
 function renderFriends(scope=overviewScope()){
@@ -545,18 +569,44 @@ function renderPlayerPerformance(player){
     ['最高伤害',fmt(fields.damage?.best),fields.damage?.count?player.thousand_damage+' 场千伤':'尚未记录'],
     ['场均击杀 / 助攻 / 击倒',['kills','assists','knocks'].map(key=>fmt(fields[key]?.average)).join(' / '),'最高击杀 '+fmt(fields.kills?.best,0)],
     ['平均排名',fmt(player.average_placement),player.placement_games?('前五 '+player.top_five+' 场 · 吃鸡 '+player.wins+' 场'):'尚未记录排名'],
-    [player.is_self?'排位净 RP':'同队时我的净 RP',player.rp_games?signed(player.net_rp):'—',player.rp_games?(player.rp_games+' 局结算 · '+player.positive_rp+' 局上分'):'尚无正式计分',player.rp_games?tone(player.net_rp):''],
+    [player.is_self?'排位净 RP':'同队时我的净 RP',player.rp_games?signed(player.net_rp):'—',player.rp_games?(player.rp_games+' 局已记分 · '+player.positive_rp+' 局上分'):'尚无已记分对局',player.rp_games?tone(player.net_rp):''],
     ['最常用英雄',player.heroes[0]?.name||'—',player.heroes[0]?player.heroes[0].games+' 局 · 共使用 '+player.heroes.length+' 位':'尚未识别英雄'],
   ];
   panel.innerHTML='<div class="player-performance-grid">'+cards.map(([title,value,detail,accent=''])=>
     `<article class="player-performance-card"><h3>${esc(title)}</h3><strong class="${accent}">${esc(value)}</strong><small>${esc(detail)}</small></article>`).join('')+'</div>';
 }
 
+const heroColumns=[
+  ['name','英雄','ascending'],['games','使用局数','descending','局数'],['wins','吃鸡场数','descending','吃鸡'],
+  ['average_placement','平均排名','ascending','排名'],['damage','场均伤害','descending','伤害'],
+  ['kills','场均击杀','descending','击杀'],['assists','场均助攻','descending','助攻'],['knocks','场均击倒','descending','击倒'],
+];
+const heroColumnValue=(hero,key)=>key==='wins'&&!hero.placement_games?null:hero[key];
+function sortedHeroStats(heroes,{key,direction}){
+  const order=direction==='ascending'?1:-1;
+  return heroes.slice().sort((a,b)=>{
+    const left=heroColumnValue(a,key),right=heroColumnValue(b,key);
+    if(left==null||right==null)return Number(left==null)-Number(right==null);
+    return order*(key==='name'?left.localeCompare(right,'zh-CN'):left-right);
+  });
+}
+function bestHeroStats(heroes){
+  return Object.fromEntries(heroColumns.slice(1).map(([key])=>{
+    const values=heroes.map(hero=>heroColumnValue(hero,key)).filter(Number.isFinite);
+    return [key,values.length?(key==='average_placement'?Math.min(...values):Math.max(...values)):null];
+  }));
+}
+function statSortHeader([key,label,direction,short=label],sort,group){
+  const active=sort.key===key,order=active?sort.direction:'none';
+  const icon=order==='ascending'?'↑':order==='descending'?'↓':'↕';
+  return `<th scope="col" aria-sort="${order}" title="${label}"><span class="hero-column-heading"><span>${short}</span><button type="button" class="sort-button" data-${group}-sort="${key}" aria-label="按${label}排序"><span aria-hidden="true">${icon}</span></button></span></th>`;
+}
+const heroSortHeader=column=>statSortHeader(column,heroSort,'hero');
 function renderPlayerHeroes(){
   const players=state.player_hero_stats||[];
   const player=players.find(p=>p.key===selectedPlayer)||players[0];
   selectedPlayer=player?.key||'';
-  const signature=JSON.stringify([players,selectedPlayer,state.config.season,state.config.split]);
+  const signature=JSON.stringify([players,selectedPlayer,state.config.season,state.config.split,heroSort]);
   if(renderPlayerHeroes.signature===signature)return;
   renderPlayerHeroes.signature=signature;
   const selector=$('#hero-player');
@@ -571,30 +621,39 @@ function renderPlayerHeroes(){
     detail.innerHTML=`<div class="empty-state">${player?.games?'有对局，英雄仍待识别。可在对局详情补填。':player?'当前赛段还没有该玩家的对局。':'填写游戏昵称后查看英雄统计。'}</div>`;
     return;
   }
-  const cell=(value,count)=>`<td>${fmt(value)}<small>${fmt(count,0)} 局有数据</small></td>`;
-  detail.innerHTML=`<table><thead><tr><th scope="col">英雄</th><th scope="col">使用局数</th><th scope="col">吃鸡场数</th><th scope="col">平均排名</th><th scope="col">场均伤害</th><th scope="col">场均击杀</th><th scope="col">场均助攻</th><th scope="col">场均击倒</th><th scope="col">对局明细</th></tr></thead><tbody>${player.heroes.map(hero=>`<tr><th scope="row">${esc(hero.name)}</th><td>${fmt(hero.games,0)} 局</td><td>${winCount(hero.wins,hero.placement_games)}<small>${fmt(hero.placement_games,0)} 局有排名</small></td>${cell(hero.average_placement,hero.placement_games)}${cell(hero.damage,hero.damage_games)}${cell(hero.kills,hero.kills_games)}${cell(hero.assists,hero.assists_games)}${cell(hero.knocks,hero.knocks_games)}<td><button type="button" class="text-button" data-hero-matches="${esc(hero.name)}" aria-label="查看 ${esc(hero.name)} 的对局">查看对局 ↗</button></td></tr>`).join('')}</tbody></table>`;
+  const best=bestHeroStats(player.heroes);
+  const cell=(hero,key)=>{
+    const value=heroColumnValue(hero,key),winner=Number.isFinite(value)&&value===best[key];
+    const text=key==='wins'?winCount(hero.wins,hero.placement_games):key==='games'?`${fmt(value,0)} 局`:fmt(value);
+    return `<td${winner?' class="hero-stat-best" title="该玩家的最佳值"':''}>${text}</td>`;
+  };
+  const body=sortedHeroStats(player.heroes,heroSort).map(hero=>`<tr><th scope="row">${esc(hero.name)}</th>
+    ${heroColumns.slice(1).map(([key])=>cell(hero,key)).join('')}
+    <td class="hero-detail-cell"><button type="button" class="text-button hero-detail-button" data-hero-matches="${esc(hero.name)}" aria-label="查看 ${esc(hero.name)} 的对局" title="查看对局"><span aria-hidden="true">↗</span></button></td></tr>`).join('');
+  detail.innerHTML=`<table><thead><tr>${heroColumns.map(heroSortHeader).join('')}<th class="hero-detail-cell" scope="col">明细</th></tr></thead><tbody>${body}</tbody></table>`;
 }
-function table(matches){
-  if(!matches.length)return '<div class="empty-state">这里还没有对局。</div>';
+const matchColumns=[['time','时间'],['map','地图'],['place','排名'],['combat','击杀 / 助攻 / 参与'],
+  ['damage','伤害'],['rp','本局 RP'],['roster','阵容'],['status','状态']];
+function table(matches,emptyMessage='这里还没有对局。'){
   const rows=matches.map(m=>{
     const p=own(m),delta=effectiveRp(m),time=matchClock(m);
     const teammates=m.summary?.players?.filter(player=>norm(player.name)!==norm(state.config.self_name))||[];
     const roster=(p?[p,...teammates]:teammates).map(player=>{
       const hero=esc(heroName(player.hero)),name=esc(player===p?'本人':(displayName(player.name)||'—'));
       const id=portraitIds.get(heroName(player.hero));
-      const image=id&&document.documentElement.dataset.artwork!=='public'?`assets/heroes/references/${id}/roster.png`:null;
+      const image=id?`assets/heroes/references/${id}/roster.png`:null;
       return image?`<span class="row-portrait fallback" title="${name} · ${hero}"><span>${esc(displayName(player.name).slice(0,1)||'—')}</span><img src="${image}" alt=""></span>`:
         `<span class="row-portrait fallback" title="${name}">${esc(displayName(player.name).slice(0,1)||'—')}</span>`;
     }).join('');
     return `<tr data-match="${esc(m.id)}" role="button" tabindex="0" aria-label="对局 ${esc(time)}">
       <td class="time-cell">${esc(time)}<span class="match-mode">${modeName(m.mode)}</span></td>
       <td class="map-cell">${esc(MapView.label(m.map_name))}</td>
-      <td><span class="place ${placeClass(m.summary?.placement)}">${m.summary?.placement!=null?'#'+m.summary.placement:'—'}</span></td>
-      <td class="combat-cell">${p?`${fmt(p.kills)} / ${fmt(p.assists)} / ${fmt(p.knocks)}`:'—'}</td><td>${fmt(p?.damage)}</td>
+      <td><span class="place ${placeClass(m.summary?.placement)}">${placementLabel(m)}</span></td>
+      <td class="combat-cell"${p?.participation_source==='summary_zero_kills'?' title="参与数由总结页的全队零击杀确认"':p?.participation_source==='hud_snapshot'?' title="参与数来自同局末段快照"':''}>${p?`${fmt(p.kills)} / ${fmt(p.assists)} / ${fmt(p.participation)}`:'—'}</td><td>${fmt(p?.damage)}</td>
       <td class="delta-cell ${tone(delta)}">${matchRp(m)}${m.rank?.demotion_protection?'<small class="rp-protection">降级保护</small>':''}</td>
       <td class="table-name">${roster?`<div class="row-portraits">${roster}</div>`:'—'}</td><td>${matchStatus(m)}</td></tr>`;
   });
-  return `<table><thead><tr><th>时间</th><th>地图</th><th>排名</th><th>击杀 / 助攻 / 击倒</th><th>伤害</th><th>本局 RP</th><th>阵容</th><th>状态</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+  return `<table class="match-list"><colgroup>${matchColumns.map(([key])=>`<col class="col-${key}">`).join('')}</colgroup><thead><tr>${matchColumns.map(([,title])=>`<th scope="col">${title}</th>`).join('')}</tr></thead><tbody>${rows.join('')||`<tr><td colspan="${matchColumns.length}"><div class="empty-state">${emptyMessage}</div></td></tr>`}</tbody></table>`;
 }
 function matchBoundary(id){
   return MatchLogFilters.boundaryInput($(`#match-${id}`).value,$(`#match-${id}-hour`).value,$(`#match-${id}-minute`).value,id==='end');
@@ -607,16 +666,17 @@ function matchSelection(){
   const heroIds=heroMatchFilter?new Set(hero?.match_ids||[]):null;
   const active=!!(search||mode!=='all'||filter!=='all'||status!=='all'||range.active||heroMatchFilter);
   const matches=range.valid?state.matches.filter(m=>
-    (!heroIds||heroIds.has(m.id))&&(mode==='all'||(m.mode||'ranked')===mode)&&
-    (filter==='all'||m.summary?.placement===1)&&matchesStatus(m,status)&&
+    (!heroIds||heroIds.has(m.id))&&(mode==='all'||(m.mode||'unknown')===mode)&&
+    (filter==='all'||(filter==='top5'?(m.summary?.placement??m.snapshot_squads_remaining??99)>=1&&(m.summary?.placement??m.snapshot_squads_remaining??99)<=5:m.summary?.placement===1))&&matchesStatus(m,status)&&
     (!search||m.summary?.players?.some(p=>norm(p.name).includes(search)))&&MatchLogFilters.matchesTimeRange(m,range)):[];
   return {matches,active,range,player};
 }
 function renderMatches(){
   const {matches,active,range,player}=matchSelection();
+  const modeCounts=new Map();for(const match of state.matches){const key=match.mode||'unknown';modeCounts.set(key,(modeCounts.get(key)||0)+1);}
+  for(const option of $('#mode-filter').options){const key=option.value;const text=key==='all'?'全部模式':`${modeName(key)} · ${modeCounts.get(key)||0}`;if(option.textContent!==text)option.textContent=text;}
   const message=range.error==='invalid_date'?'请选择有效的日期和时间。':range.error==='reversed'?'结束时间早于开始时间。':'';
-  $('#matches-table').innerHTML=message?`<div class="empty-state">${message}</div>`:matches.length||!active?table(matches):
-    '<div class="empty-state">没有符合筛选条件的对局。 <button type="button" class="text-button" data-clear-match-filters>清除筛选</button></div>';
+  $('#matches-table').innerHTML=table(matches,message||(active?'没有符合筛选条件的对局。 <button type="button" class="text-button" data-clear-match-filters>清除筛选</button>':undefined));
   const timePreset=$('#custom-time [data-match-hours][aria-pressed=true]');
   $('#match-time-label').textContent=timePreset?.textContent||(range.active?'自定义日期':'全部时间');
   $('#match-time-clear').disabled=!range.active;
@@ -648,7 +708,7 @@ async function showShareSkin(value){
   const skin=shareSkins.find(item=>item.id===value);
   shareBusy(true);
   try{
-    const original=`assets/heroes/illustrations/${hero}.png`;
+    const original=document.documentElement.dataset.artwork==='public'?`assets/heroes/references/${hero}/roster.png`:`assets/heroes/illustrations/${hero}.png`;
     let image;
     try{
       image=await decodeHeroArt(skin?await call('hero_artwork',skin.id):original);
@@ -670,20 +730,33 @@ async function showShareSkin(value){
     if(ticket===shareRender){drawShareCard();shareBusy(false);}
   }
 }
-async function openShareOverview(){
-  const ticket=++shareRender,scope=overviewScope();
+function makeShareData(scope){
   const placements=scope.rows.map(match=>match.summary?.placement).filter(n=>Number.isInteger(n)&&n>0);
-  scope.shareStats={placementGames:placements.length,wins:placements.filter(n=>n===1).length,
+  const shareStats={placementGames:placements.length,wins:placements.filter(n=>n===1).length,
     topFive:placements.filter(n=>n<=5).length,damage:avg(scope.rows.map(match=>own(match)?.damage).filter(Number.isFinite))};
-  shareData={scope,owner:displayName(state.config.self_name),hero:portraitIds.get(heroName(scope.best?.hero)),
+  return {scope:{...scope,shareStats},owner:displayName(state.config.self_name),hero:portraitIds.get(heroName(scope.best?.hero)),
     trajectory:MatchLogOverview.trajectory(scope.rows,effectiveRp)};
+}
+function refreshOpenShare(scope){
+  if(!shareData||!$('#share-overview-dialog').open)return;
+  if(scope.best?.hero!==shareData.scope.best?.hero){
+    action(()=>openShareOverview(scope));
+    return;
+  }
+  shareData={...makeShareData(scope),hero:shareData.hero};
+  drawShareCard();
+}
+async function openShareOverview(scope=overviewScope()){
+  const ticket=++shareRender;
+  shareData=makeShareData(scope);
   shareImage=null;
   shareSkins=[];
   const select=$('#share-skin');
   select.replaceChildren(new Option('默认立绘',''));
   select.disabled=true;
   drawShareCard();
-  $('#share-overview-dialog').showModal();
+  const dialog=$('#share-overview-dialog');
+  if(!dialog.open)dialog.showModal();
   shareBusy(!!scope.best?.hero);
   await loadHeroes().catch(()=>{});
   if(ticket!==shareRender)return;
@@ -696,8 +769,8 @@ async function openShareOverview(){
   shareSkins=gallery.filter(skin=>skin.hero===hero);
   for(const skin of shareSkins)select.add(new Option(skin.name,skin.id));
   select.disabled=!shareSkins.length;
-  const preferred=preferredShareSkins.get(hero)??(currentHero?.id===hero?currentArt?.id:null);
-  select.value=preferred===''?'':shareSkins.find(skin=>skin.id===preferred)?.id??shareSkins[0]?.id??'';
+  const nightcat=hero==='vantage'&&shareSkins.find(s=>s.name.replace(/[^a-z]/gi,'').toLowerCase()==='nightcat');
+  select.value=nightcat?.id||shuffleArtwork(['',...shareSkins.map(s=>s.id)],preferredShareSkins.get(hero)).at(-1);
   await showShareSkin(select.value);
 }
 $('#share-overview-btn').onclick=()=>action(openShareOverview);
@@ -860,12 +933,17 @@ async function showChangelog(version=null){
 }
 function maybeShowStartupDialogs(){
   if(document.hidden||$('dialog[open]'))return;
-  if(!state.config.self_name){
-    if(!firstRunShown){firstRunShown=true;showUsageGuide(true);}
+  if(!state.config.self_name&&!firstRunShown){
+    firstRunShown=true;
+    showUsageGuide(true);
     return;
   }
-  const version=state.whats_new;
-  if(!version||version===whatsNewShown||whatsNewOpening)return;
+  const version=state.config.self_name&&state.whats_new;
+  if(whatsNewOpening)return;
+  if(!version||version===whatsNewShown){
+    maybeShowReleaseUpdate();
+    return;
+  }
   whatsNewOpening=true;
   action(async()=>{
     try{
@@ -875,7 +953,7 @@ function maybeShowStartupDialogs(){
         await call('acknowledge_whats_new',version);
       }
     }catch(error){whatsNewShown=version;throw error;}
-    finally{whatsNewOpening=false;}
+    finally{whatsNewOpening=false;maybeShowReleaseUpdate();}
   });
 }
 function renderRecovery(){
@@ -885,24 +963,155 @@ function renderRecovery(){
   const backups=state.hud_backups||[];$('#backup-count').textContent=backups.length;$('#backup-list').innerHTML=backups.length?`<div class="table-panel"><table><thead><tr><th>时间</th><th>击杀 / 助攻 / 参与</th><th>伤害</th><th>局内 RP</th><th>英雄</th><th></th></tr></thead><tbody>${backups.map(b=>`<tr><td>${esc(clock(b.time))}</td><td>${fmt(b.kills)} / ${fmt(b.assists)} / ${fmt(b.participation)}</td><td>${fmt(b.damage)}</td><td class="${tone(b.live_rp)}">${signed(b.live_rp)}</td><td class="table-name">${(b.players||[]).map(p=>esc(displayName(p.name))+' '+esc(p.hero||'—')).join(' · ')}</td><td>${b.has_image===false?'':`<button class="text-button" data-backup="${esc(b.id)}">查看</button>`}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-state">进入对局后开始积累。</div>';
 }
 function profileValue(stats,field){const value=stats?.[field];if(value==null)return '—';if(stats.display_values?.[field])return esc(stats.display_values[field]);if(stats.approximate_fields?.includes(field))return value>=1000000?fmt(value/1000000,2)+'M':fmt(value/1000,2)+'K';return fmt(value,2);}
+function profileSnapshotModeOf(row){
+  return row.profile_mode==='overall'||row.profile_mode==='ranked'?row.profile_mode:'unknown';
+}
+function profileSnapshotSelection(rows,mode,season){
+  return rows.find(row=>row.selected_season===season&&profileSnapshotModeOf(row)===mode)||null;
+}
+
+const profileModes=[['ranked','排位'],['overall','总览']];
+const profileFields=[
+  ['matches','对局'],['wins','胜利'],['top5','前五'],['kills','击杀'],['assists','助攻'],['knocks','击倒'],
+  ['damage','总伤害'],['highest_damage','最高伤害'],['highest_kills','最高击杀'],['win_streak','最长连胜'],
+  ['revives','救起'],['respawns','重生'],
+];
+const profileLabels=Object.fromEntries(profileFields);
+const careerGroups=[
+  ['战局',['matches','wins','top5','win_streak']],
+  ['战斗',['damage','kills','assists','knocks','highest_damage','highest_kills']],
+  ['支援',['revives','respawns']],
+];
+const seasonColumns=[['season','赛季 / 类型'],['matches','对局'],['wins','胜率'],['top5','前五率'],['average_damage','场均伤害'],['kd','K/D']];
+let seasonSort={key:'season',direction:'descending'};
+
+function profileRate(stats,key){
+  return stats?.matches>0&&Number.isFinite(stats[key])&&stats[key]>=0&&stats[key]<=stats.matches
+    ?100*stats[key]/stats.matches:null;
+}
+
+function profilePeakMarkup(row,peaks){
+  return peaks.map(peak=>{
+    const badge=row?.peak_badges?.[peak.badge_index];
+    const picture=peak.asset?`assets/ranks/${esc(peak.asset)}.png`:badge&&/^[A-Za-z0-9+/=]+$/.test(badge)?`data:image/webp;base64,${badge}`:'';
+    if(!picture)return '';
+    const label=peak.split?'第 '+peak.split+' 赛段':'赛季最高';
+    const name=peak.rank||'游戏内最高段位';
+    const rp=Number.isFinite(peak.rp)?`<span class="profile-peak-rp" title="本地已核验最高 RP">${fmt(peak.rp,0)} RP</span>`:'';
+    return `<figure data-peak-tier="${esc(peak.rank?.split(' ')[0]||'')}"><span class="peak-emblem"><img width="48" height="48" src="${picture}" alt=""></span><figcaption><strong>${esc(name)}</strong><small>${label}</small>${rp}</figcaption></figure>`;
+  }).join('');
+}
+
+function seasonComparisonChart(history,seasons,title,metrics){
+  const percent=metrics.length===2,reference=metrics[0]==='kd';
+  const serial=seasons.filter(season=>/^S\d+$/.test(season)).map(season=>Number(season.slice(1))).sort((a,b)=>a-b);
+  const first=serial.length?Math.min(...serial):0,last=serial.length?Math.max(...serial):0;
+  const left=65,right=780,top=20,bottom=120;
+  const x=number=>first===last?(left+right)/2:left+(number-first)/(last-first)*(right-left);
+  const label=value=>fmt(value,reference?2:percent?1:0)+(percent?'%':'');
+  const groups=profileModes.flatMap(([mode,name])=>metrics.map(metric=>({mode,name,metric,data:history.filter(row=>row.mode===mode&&/^S\d+$/.test(row.season))
+    .map(row=>({...row,number:Number(row.season.slice(1)),value:row.matches===0?null:row[metric]})).sort((a,b)=>a.number-b.number)})));
+  const values=groups.flatMap(group=>group.data.map(point=>point.value)).filter(Number.isFinite);
+  const max=Math.min(percent?100:Infinity,Math.max(1,...values)*1.10);
+  const y=value=>bottom-value/max*(bottom-top);
+  const lines=groups.map(({mode,name,metric,data})=>{
+    const path=data.map((point,index)=>Number.isFinite(point.value)?`${point.number===data[index-1]?.number+1&&Number.isFinite(data[index-1].value)?'L':'M'}${x(point.number)},${y(point.value)}`:'').join(' ');
+    const dots=data.flatMap(point=>{
+      const empty=point.matches===0;
+      if(!Number.isFinite(point.value)&&(!empty||metric!==metrics[0]))return [];
+      const kind=percent?seasonColumns.find(([key])=>key===metric)[1]:title;
+      const tip=`${point.season} · ${name} · ${empty?'0 局':kind+' '+(percent&&point.approximate?'约 ':'')+label(point.value)}`;
+      const current=point.season===profileSnapshotSeason;
+      return `<circle class="${empty?'season-zero':''}" cx="${x(point.number)+(empty?(mode==='ranked'?-4:4):0)}" cy="${y(point.value??0)}" r="${current?6:4}" tabindex="0" aria-label="${esc(tip)}"><title>${esc(tip)}</title></circle>`;
+    }).join('');
+    return `<g class="season-series ${mode} ${metric}"><path d="${path}"/>${dots}</g>`;
+  }).join('');
+  const ticks=serial.length<=7?serial:serial.filter((_,i)=>i===0||i===serial.length-1||i%Math.ceil(serial.length/6)===0);
+  const mid=max/2,grid=[0,...(reference&&Math.abs(y(1)-y(mid))<20?[]:[mid]),...(reference&&Math.abs(y(1)-y(max))<20?[]:[max])];
+  const guides=grid.map(v=>`<line x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/><text x="55" y="${y(v)+4}" text-anchor="end">${label(v)}</text>`).join('');
+  const baseline=reference?`<line class="season-kd-reference" x1="${left}" x2="${right}" y1="${y(1)}" y2="${y(1)}"/><text x="55" y="${y(1)+4}" text-anchor="end">1.0</text>`:'';
+  const chart=values.length||history.some(row=>row.matches===0)?`<svg class="season-trend-chart" viewBox="0 0 800 147" role="img" aria-label="跨赛季${title}">${guides}${baseline}${lines}${ticks.map(n=>`<text x="${x(n)}" y="143" text-anchor="middle">S${n}</text>`).join('')}</svg>`:
+    `<div class="season-trend-empty">暂无可对比的数据</div>`;
+  return `<div class="season-trend"><header><h3>${title}</h3>${percent?'<small>实线胜率 · 虚线前五率</small>':''}</header>${chart}</div>`;
+}
+
+function sortedSeasonRows(history,{key,direction}){
+  const order=direction==='ascending'?1:-1;
+  return history.slice().sort((a,b)=>{
+    if(key==='season')return order*a.season.localeCompare(b.season,'en',{numeric:true});
+    if(a[key]==null||b[key]==null)return Number(a[key]==null)-Number(b[key]==null);
+    return order*(a[key]-b[key]);
+  });
+}
+
 function renderProfile(){
-  const p=state.profile, signature=JSON.stringify(p||null);
+  const rows=state.profile_snapshots?.length?state.profile_snapshots:state.profile?[state.profile]:[];
+  const owner=norm(state.config.self_name),peaks=state.profile_rank_peaks||{};
+  if(profileSnapshotOwner!==owner){profileSnapshotOwner=owner;profileSnapshotSeason=null;}
+  const seasons=[...new Set([state.config.season,...rows.map(r=>r.selected_season),...Object.keys(peaks)].filter(Boolean))]
+    .sort((a,b)=>String(b).localeCompare(String(a),'en',{numeric:true}));
+  if(!seasons.includes(profileSnapshotSeason))profileSnapshotSeason=seasons[0];
+  const signature=JSON.stringify([rows,owner,profileSnapshotSeason,peaks,seasonSort]);
   if(renderProfile.signature===signature)return;
   renderProfile.signature=signature;
-  $('#profile-snapshot-time').textContent=p?`${p.source==='upload'?'导入':'采集'} ${clock(p.captured_at)}${Object.keys(p.cached_fields||{}).length?' · 缺项沿用已读快照':''}`:'';
-  if(!p){$('#profile-snapshot-content').innerHTML='<div class="empty-state">打开游戏内个人数据页，自动留下生涯快照。</div>';return;}
-  const s=p.season||{},life=p.lifetime||{},primary=[['damage','赛季伤害'],['kills','击杀'],['kd','K/D']],secondary=[['average_damage','场均伤害'],['matches','对局'],['wins','胜利'],['top5','前 5 名']];
-  const more=[['assists','助攻'],['knocks','击倒'],['highest_damage','最高伤害'],['highest_kills','最高击杀'],['win_streak','最长连胜'],['revives','救起'],['respawns','重生']];
-  $('#profile-snapshot-content').innerHTML=`<div class="profile-layout"><section class="season-profile"><div class="profile-section-label"><span>${esc(p.selected_season||'所选赛季')} · ${esc(p.mode_label||'大逃杀')}</span><span>${esc(displayName(p.name))}</span></div><div class="profile-primary-metrics">${primary.map(([key,label])=>`<div><small>${label}</small><strong class="${key==='kd'?'positive':''}">${profileValue(s,key)}</strong></div>`).join('')}</div><div class="profile-secondary-metrics">${secondary.map(([key,label])=>`<div><strong>${profileValue(s,key)}</strong>${label}</div>`).join('')}</div></section><section class="career-profile"><div class="profile-section-label">生涯累积</div><div class="career-values">${[['matches','对局'],['wins','胜利'],['kills','击杀'],['damage','总伤害']].map(([key,label])=>`<div><small>${label}</small><strong>${profileValue(life,key)}</strong></div>`).join('')}</div><div class="career-level">等级 ${fmt(p.account_level)} · 生涯 ${fmt(p.career_level)} / ${fmt(p.career_level_max)}<br>阶级 ${fmt(p.prestige)} / ${fmt(p.prestige_max)} · 经验 ${fmt(p.xp)} / ${fmt(p.xp_next)}</div></section></div><details class="profile-more" open><summary>更多数据</summary><div class="profile-more-grid">${more.map(([key,name])=>`<section class="profile-stat-card"><h3>${name}</h3><div><span>赛季 <strong>${profileValue(s,key)}</strong></span><span>生涯 <strong>${profileValue(life,key)}</strong></span></div></section>`).join('')}</div></details>`;
+  const selector=$('#profile-season-select');
+  const options=seasons.map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('');
+  if(selector.dataset.options!==options){selector.innerHTML=options;selector.dataset.options=options;}
+  selector.value=profileSnapshotSeason||'';
+
+  const value=(s,k)=>profileValue(s,k);
+  const rate=(s,k)=>{
+    const ratio=profileRate(s,k);
+    return ratio==null?'—':(s.approximate_fields?.includes('matches')?'约 ':'')+fmt(ratio,1)+'%';
+  };
+  const cards=profileModes.map(([mode,label])=>{
+    const row=profileSnapshotSelection(rows,mode,profileSnapshotSeason),s=row?.season||{};
+    const peak=mode==='ranked'?profilePeakMarkup(row,peaks[profileSnapshotSeason]||[]):'';
+    return `<article class="season-profile"><header><h3>${label}</h3><div class="profile-peaks">${mode==='ranked'?(peak||'<small>最高段位待采集</small>'):''}</div></header>
+    <div class="season-headlines"><div><small>场均伤害</small><strong>${value(s,'average_damage')}</strong></div><div><small>K/D</small><strong>${value(s,'kd')}</strong></div></div>
+    <div class="season-numbers">${profileFields.map(([k,n])=>`<div><small>${n}</small><b>${value(s,k)}</b></div>`).join('')}</div>
+    <footer>${row?'采集于 '+esc(clock(row.captured_at)):'尚未读取该赛季个人数据页'} </footer></article>`;
+  }).join('');
+  const history=seasons.flatMap(season=>profileModes.flatMap(([mode,label])=>{
+    const row=profileSnapshotSelection(rows,mode,season);if(!row)return [];
+    const s=row.season||{};return [{season,mode,label,s,matches:s.matches,wins:profileRate(s,'wins'),top5:profileRate(s,'top5'),
+      average_damage:s.average_damage,kd:s.kd,approximate:s.approximate_fields?.includes('matches')}];
+  }));
+  const historyRows=sortedSeasonRows(history,seasonSort).map(({season,label,s})=>`<tr><th scope="row">${esc(season)} · ${label}</th><td>${value(s,'matches')}</td><td>${rate(s,'wins')}</td><td>${rate(s,'top5')}</td><td>${value(s,'average_damage')}</td><td>${value(s,'kd')}</td></tr>`).join('');
+  const hasCareer=row=>profileFields.some(([key])=>row.lifetime?.[key]!=null);
+  const life=(rows.find(r=>r.profile_mode==='overall'&&hasCareer(r))||rows.find(hasCareer))?.lifetime||{};
+  const career=careerGroups.map(([title,keys])=>`<section><h4>${title}</h4><dl>${keys.map(k=>`<div><dt>${profileLabels[k]}</dt><dd>${value(life,k)}</dd></div>`).join('')}</dl></section>`).join('');
+  const restoreSortFocus=document.activeElement?.dataset?.seasonSort;
+  const historyOpen=$('#profile-history-list')?.open??true;
+  $('#profile-snapshot-content').innerHTML=`<div class="season-pair">${cards}</div>
+    <section class="profile-more" id="profile-career"><h2>生涯数据</h2><div class="career-dashboard">${career}</div></section>
+    <section class="profile-more" id="profile-history"><h2>跨赛季对比</h2>
+      <div class="season-trend-legend"><span class="ranked">排位</span><span class="overall">总览</span><small>空心点表示 0 局</small></div>
+      ${seasonComparisonChart(history,seasons,'胜率 / 前五率',['wins','top5'])}
+      ${seasonComparisonChart(history,seasons,'场均伤害',['average_damage'])}
+      ${seasonComparisonChart(history,seasons,'K/D',['kd'])}
+      <details id="profile-history-list" ${historyOpen?'open':''}><summary>赛季明细</summary>
+      <div class="table-panel"><table><thead><tr>${seasonColumns.map(column=>statSortHeader(column,seasonSort,'season')).join('')}</tr></thead><tbody>${historyRows||'<tr><td colspan="6">尚无赛季数据</td></tr>'}</tbody></table></div></details>
+    </section>`;
+  for(const button of $$('[data-season-sort]'))button.onclick=()=>{
+    const key=button.dataset.seasonSort;
+    seasonSort={key,direction:seasonSort.key===key&&seasonSort.direction==='descending'?'ascending':'descending'};
+    renderProfile();
+  };
+  if(restoreSortFocus)$('[data-season-sort="'+restoreSortFocus+'"]')?.focus({preventScroll:true});
 }
+$('#profile-season-select').onchange=event=>{
+  profileSnapshotSeason=event.target.value;
+  renderProfile();
+};
 function evidenceKindLabel(kind){
   return {summary:'三人战绩',rank:'分数结算',hud:'局内快照',settlement:'结算页',opening:'开局',
     lobby:'大厅分数',profile:'个人数据',manual:'手动截图',xp:'经验值结算'}[kind]||'采集截图';
 }
 function matchOrdinal(match){
-  const ranked=(match.mode||'ranked')==='ranked';
+  const ranked=match.mode==='ranked';
   const rows=state.matches.filter(item=>item.season===match.season&&item.split===match.split&&
-    (ranked?(item.mode||'ranked')==='ranked':item.mode===match.mode));
+    (ranked?item.mode==='ranked':item.mode===match.mode));
   rows.sort((a,b)=>a.created-b.created||String(a.id).localeCompare(String(b.id)));
   const index=rows.findIndex(row=>row.id===match.id);
   return index<0?'':`${ranked?'Rank':'Match'}#${index+1}`;
@@ -918,13 +1127,14 @@ function detailEvidence(evidence){
 function showDetails(id,editing=false){
   currentMatch=state.matches.find(match=>match.id===id);
   if(!currentMatch)return;
-  const m=currentMatch,players=m.summary?.players||[],snapshot=statusCode(m)==='snapshot';
+  const m=currentMatch,players=m.summary?.players||[],snapshot=m.record_source==='last_snapshot'||m.display_rp_source==='最后快照';
   const start=captureTime(m.round_started_at,detailClock);
   const end=captureTime(m.round_end_at??m.settled_at,detailClock);
-  const fields=[['hero','英雄'],['kills','击杀'],['assists','助攻'],['knocks','击倒'],...(snapshot?[['participation','参与']]:[]),['damage','伤害'],['revives','救起'],['respawns','重生']];
+  const fields=[['hero','英雄'],['kills','击杀'],['assists','助攻'],['knocks','击倒'],['participation','参与'],['damage','伤害'],['revives','救起'],['respawns','重生']];
   const cell=(p,key,i)=>editing?`<input class="${['name','hero'].includes(key)?'name-input':''}" data-player="${i}" data-field="${key}" type="${['name','hero'].includes(key)?'text':'number'}" ${key==='hero'?'list="hero-names"':''} min="0" value="${esc(key==='name'?displayName(p[key]):p[key])}" aria-label="${esc(displayName(p.name))} ${key}">`:esc(key==='name'?displayName(p[key]):key==='hero'?heroName(p[key]):p[key]??'—');
   const editFields=editing?`<div class="edit-top form-row">
-    <label>对局时间 · UTC+8<input id="edit-time" type="datetime-local" value="${pendingTime(m)?'':localTimeInput(m.time)}"></label>
+    <label>对局时间<input id="edit-time" type="datetime-local" value="${pendingTime(m)?'':localTimeInput(m.time)}"></label>
+    <label>模式<select id="edit-mode">${['ranked','casual','event','unknown'].map(mode=>`<option value="${mode}" ${mode===(m.mode||'unknown')?'selected':''}>${modeName(mode)}</option>`).join('')}</select></label>
     <label>本局 RP<input id="edit-delta" type="number" min="-3000" max="3000" value="${usesRP(m)?esc(m.rank?.delta):''}" ${usesRP(m)?'':'disabled'}></label>
     <label>排名<input id="edit-place" type="number" min="1" max="30" value="${esc(m.summary?.placement)}"></label></div>`:'';
   const table=players.length?`<div class="table-panel"><table class="detail-table"><thead><tr><th>玩家</th>${fields.map(([,label])=>`<th>${label}</th>`).join('')}</tr></thead>
@@ -934,7 +1144,7 @@ function showDetails(id,editing=false){
      <div class="detail-action-right"><button class="button" data-upload-match="${esc(m.id)}">补充截图</button><button class="button" id="edit-match">修改数据</button><button class="button danger" id="delete-match">删除对局</button></div>`;
   $('#detail-body').innerHTML=`
     <div class="detail-meta">
-      <div class="detail-result"><span class="place ${placeClass(m.summary?.placement)}">${m.summary?.placement?'#'+m.summary.placement:'—'}</span>
+      <div class="detail-result"><span class="place ${placeClass(m.summary?.placement)}">${placementLabel(m)}</span>
         ${usesRP(m)?`<strong class="delta ${tone(effectiveRp(m))}">${matchRp(m,true)}</strong>`:''}</div>
       <span class="pill">${esc(m.season)} / ${esc(m.split)} · ${modeName(m.mode)} · ${esc(matchOrdinal(m))}</span>${matchStatus(m)}
     </div>
@@ -942,11 +1152,12 @@ function showDetails(id,editing=false){
       <span>开局时间 <strong>${esc(start||'—')}</strong></span>
       ${editing?'':'<button type="button" class="text-button" id="match-diagnostics" aria-haspopup="dialog">采集经过</button>'}
       <span>结算时间 <strong>${esc(end||'—')}</strong></span>
-      ${m.map_name?`<span>地图 <strong>${esc(m.map_name)}</strong></span>`:''}
+      ${m.map_name?`<span>地图 <strong>${esc(MapView.label(m.map_name))}</strong></span>`:''}
     </div>
-    ${rpDetail(m.rank)}${editFields}${table}
-    ${snapshot?`<div class="detail-note">最后快照 ${esc(clock(m.snapshot_at))}</div>`:''}
+    ${m.mode==='ranked'?rpDetail(m.rank):''}${editFields}${table}
+    ${snapshot?`<div class="detail-note">局内快照 ${esc(clock(m.snapshot_at||m.hud_rp_evidence?.at))} · 剩余小队反映当时的排名上限，RP 以最终结算为准</div>`:''}
     <div class="detail-actions">${actions}</div>`;
+  if(editing)$('#edit-mode').onchange=e=>{$('#edit-delta').disabled=!usesRP({mode:e.target.value});};
   if(!$('#detail-dialog').open)$('#detail-dialog').showModal();
 }
 function confirmImportPreview(result){
@@ -1002,7 +1213,7 @@ async function fetchState(force){
       const {runtime,running,recovery}=packet.live;
       if(running!==state.running||JSON.stringify(runtime)!==JSON.stringify(state.runtime)){
         state={...state,runtime,running};
-        if(!document.hidden)renderCaptureStatus();
+        if(!document.hidden){renderWindowControls();renderCaptureStatus();}
       }
       if(recovery&&JSON.stringify([recovery.capture_inbox,recovery.hud_backups])!==JSON.stringify([state.capture_inbox,state.hud_backups])){
         state={...state,...recovery};
@@ -1114,7 +1325,35 @@ function showSettings(){
   settingsFeedback();
   dialog.showModal();
 }
-const chartTip=event=>{const point=event.target.closest('.chart-point'),tip=$('#chart .chart-tooltip');if(point&&tip)tip.title=tip.textContent=point.dataset.tooltip;};
+function showChartPoint(point){
+  const tip=$('#chart .chart-tooltip'),rule=$('#chart .chart-hover-rule');
+  if(!tip||!rule)return;
+  const previous=$('#chart .chart-point-active');
+  if(point===previous)return;
+  previous?.classList.remove('chart-point-active');
+  rule.toggleAttribute('hidden',!point);
+  if(point){
+    const x=point.getAttribute('cx');
+    rule.setAttribute('x1',x);
+    rule.setAttribute('x2',x);
+    point.classList.add('chart-point-active');
+  }
+  tip.title=tip.textContent=(point||renderChart.targets?.at(-1))?.dataset.tooltip||'';
+}
+function chartTip(event){
+  if(event.type==='focusin'){
+    const point=event.target.closest('.chart-point');
+    if(point)showChartPoint(point);
+    return;
+  }
+  const svg=event.target.closest('.chart-svg');
+  const transform=svg?.getScreenCTM();
+  const points=renderChart.targets||[];
+  if(!transform||!points.length)return;
+  const {x}=new DOMPoint(event.clientX,event.clientY).matrixTransform(transform.inverse());
+  const nearest=ClimbChart.nearestIndex(points,x,point=>point.cx.baseVal.value);
+  showChartPoint(points[nearest]);
+}
 $('#hero-player').onchange=event=>{selectedPlayer=event.target.value;renderPlayerHeroes();};
 function renderProfileSetup(scan=state.runtime?.profile_scan){
   const dialog=$('#profile-setup-dialog');
@@ -1217,27 +1456,50 @@ function renderProfileChange(change=state.runtime?.profile_change){
   }
   $('#profile-change-current').textContent=change.current;
   $('#profile-change-detected').textContent=change.detected;
-  $('#profile-change-message').textContent=`大厅昵称为「${change.detected}」，请确认后继续记录。`;
+  $('#profile-keep-current').textContent=change.current;
+  $('#profile-keep-detected').textContent=change.detected;
+  $('#profile-change-message').textContent=`大厅读到「${change.detected}」，正在继续记录到「${change.current}」。`;
+  const recheck=$('#profile-change-recheck'),recheckStatus=$('#profile-change-recheck-status');
+  recheck.disabled=!!change.rechecking;
+  recheck.textContent=change.rechecking?'正在重新截图…':'重新截图确认';
+  recheckStatus.textContent=change.recheck_message||(change.rechecking?'切回 Apex 大厅，读取新截图后回来核对。':'');
   const key=JSON.stringify([change.current,change.detected]);
+  if(key!==profileChangeShown)$('[name="profile_preferred_name"][value="current"]').checked=true;
   if(dialog.open)profileChangeShown=key;
   if(key!==profileChangeShown&&!$('dialog[open]'))showProfileChange();
 }
 $('#profile-change-open').onclick=showProfileChange;
+$('#profile-change-recheck').onclick=async()=>{
+  const button=$('#profile-change-recheck'),status=$('#profile-change-recheck-status');
+  button.disabled=true;
+  try{
+    applyState(await call('recheck_profile_change'));
+    status.textContent='切回 Apex 大厅，读取新截图后回来核对。';
+  }catch(error){
+    status.textContent=error.message||'暂时无法重新截图，请再试一次。';
+    button.disabled=false;
+  }
+};
 document.addEventListener('close',()=>renderProfileChange(),true);
 $$('[data-profile-choice]').forEach(button=>button.onclick=async()=>{
-  const controls=$$('[data-profile-choice]'),errorMessage=$('#profile-change-error');
+  const controls=$$('[data-profile-choice],#profile-change-recheck'),errorMessage=$('#profile-change-error');
   controls.forEach(control=>control.disabled=true);
   errorMessage.hidden=true;
   try{
     const choice=button.dataset.profileChoice;
-    applyState(await call('resolve_profile_change',choice));
-    toast(choice==='merge'?'昵称已合并，原档案已备份':'已切换到独立档案');
+    const preferred=$('[name="profile_preferred_name"]:checked')?.value||'current';
+    applyState(await call('resolve_profile_change',choice,preferred));
+    toast({merge:'昵称已合并，原档案已备份',new:'已切换到独立档案',keep:'继续使用当前档案'}[choice]);
   }catch(error){
     errorMessage.textContent=error.message||'档案更新失败，请重试。';
     errorMessage.hidden=false;
   }finally{controls.forEach(control=>control.disabled=false);}
 });
-$('#chart').addEventListener('pointerover',chartTip);$('#chart').addEventListener('focusin',chartTip);$('#chart').addEventListener('click',chartTip);
+$('#chart').addEventListener('pointermove',chartTip);
+$('#chart').addEventListener('focusin',chartTip);
+$('#chart').addEventListener('click',chartTip);
+$('#chart').addEventListener('pointerleave',()=>showChartPoint(null));
+$('#chart').addEventListener('focusout',event=>{if(!event.relatedTarget?.closest('.chart-point'))showChartPoint(null);});
 window.addEventListener('resize',()=>{if(view==='overview')renderChart();resizeChartText();fitHeroArt();});
 document.addEventListener('click',event=>{
   const win=event.target.closest('[data-window]');if(win){action(async()=>{
@@ -1248,6 +1510,22 @@ document.addEventListener('click',event=>{
   const close=event.target.closest('[data-close]');if(close){
     if(close.dataset.close==='settings-dialog')action(closeSettings);
     else $(`#${close.dataset.close}`).close();
+    return;
+  }
+  const category=event.target.closest('[data-settings-category]');
+  if(category){
+    $('.settings-columns').dataset.activeCategory=category.dataset.settingsCategory;
+    for(const button of $$('[data-settings-category]'))button.setAttribute('aria-pressed',String(button===category));
+    return;
+  }
+  const sortButton=event.target.closest('[data-hero-sort]');
+  if(sortButton){
+    const column=heroColumns.find(([key])=>key===sortButton.dataset.heroSort);
+    if(!column)return;
+    const [key,,initial]=column;
+    heroSort={key,direction:heroSort.key!==key?initial:heroSort.direction==='ascending'?'descending':'ascending'};
+    renderPlayerHeroes();
+    $(`[data-hero-sort="${key}"]`)?.focus();
     return;
   }
   const playerLink=event.target.closest('[data-player-heroes]');
@@ -1262,7 +1540,7 @@ document.addEventListener('click',event=>{
   }
   if(event.target.closest('[data-clear-match-filters]')){clearMatchFilters();renderMatches();$('#match-search').focus();return;}
   if(event.target.closest('#hero-match-filter-clear')){heroMatchFilter=null;renderMatches();$('#match-search').focus();return;}
-  const nav=event.target.closest('[data-nav]');if(nav){navigate(nav.dataset.nav);return;}
+  const nav=event.target.closest('[data-nav]');if(nav){if(nav.hasAttribute('data-all-matches')){clearMatchFilters();renderMatches();}navigate(nav.dataset.nav);return;}
   const retry=event.target.closest('[data-retry-match]');if(retry){action(()=>retryMatch(retry));return;}
   const upload=event.target.closest('[data-upload-match]');if(upload){action(()=>importImages(upload.dataset.uploadMatch));return;}
   const match=event.target.closest('[data-match]');if(match){showDetails(match.dataset.match);return;}
@@ -1277,6 +1555,8 @@ document.addEventListener('click',event=>{
     const match=currentMatch,patch={},time=$('#edit-time'),delta=$('#edit-delta'),placement=$('#edit-place');
     if(!time.checkValidity()||(time.value&&!MatchLogFilters.timeRange(time.value).valid))throw new Error('请输入有效的对局时间');
     if(time.value&&time.value!==time.defaultValue)patch.time=time.value+':00+08:00';
+    const mode=$('#edit-mode').value;
+    if(mode!==(match.mode||'unknown'))patch.mode=mode;
     if(!delta.disabled&&delta.value!==delta.defaultValue)patch.delta=delta.value;
     if(placement.value!==placement.defaultValue)patch.placement=placement.value;
     if(match.summary){
@@ -1401,6 +1681,7 @@ let diagnosticsToken=null, diagnosticsUploadRevision=0, diagnosticsPreviewShown=
 const diagnosticsEmpty=scope=>scope==='none'?'请填写反馈说明。':'所选范围内没有日志，可以填写反馈说明。';
 function resetDiagnosticsPreview(){
   diagnosticsUploadRevision++;
+  if($('#feedback-pictures'))$('#feedback-pictures').disabled=false;
   diagnosticsToken=null;
   diagnosticsPreviewShown=false;
   $('#diagnostics-range').disabled=false;
@@ -1415,6 +1696,7 @@ async function diagnosticsAction(operation){
   const scope=$('#diagnostics-range input:checked').value;
   const feedback=$('#diagnostics-feedback').value;
   const active=()=>revision===diagnosticsUploadRevision&&$('#capture-diagnostics-dialog').open;
+  pictureInput().disabled=true;
   $('#diagnostics-range').disabled=true;
   $('#diagnostics-feedback').disabled=true;
   $('#diagnostics-preview').disabled=true;
@@ -1424,6 +1706,7 @@ async function diagnosticsAction(operation){
   catch(error){if(active())$('#diagnostics-upload-status').textContent=error.message||String(error);}
   finally{
     if(active()){
+      pictureInput().disabled=false;
       $('#diagnostics-range').disabled=false;
       $('#diagnostics-feedback').disabled=false;
       $('#diagnostics-preview').disabled=false;
@@ -1431,6 +1714,41 @@ async function diagnosticsAction(operation){
       $('#capture-diagnostics-refresh').disabled=false;
     }
   }
+}
+let feedbackPictures=[],pictureRead=0,pictureBusy=false;
+const pictureInput=()=>$('#feedback-pictures');
+function clearPictures(){++pictureRead;pictureBusy=false;feedbackPictures=[];pictureInput().value='';$('#feedback-thumbs').textContent='';}
+pictureInput().onchange=async()=>{
+  const ticket=++pictureRead,files=[...pictureInput().files];feedbackPictures=[];resetDiagnosticsPreview();
+  const holder=$('#feedback-thumbs');holder.replaceChildren();pictureBusy=true;
+  try{
+    if(files.length>2)throw Error('最多可选 2 张图片。');
+    const pictures=[];
+    for(const file of files){
+      if(!['image/jpeg','image/webp','image/png'].includes(file.type)||file.size>12*1024*1024)throw Error('请选择 12 MB 以内的 PNG、JPEG 或 WebP。');
+      const img=await createImageBitmap(file);
+      try{
+        const c=document.createElement('canvas');let ratio=Math.min(1,1920/Math.max(img.width,img.height));
+        let data;
+        for(let i=0;i<6;i++,ratio*=.82){
+          c.width=Math.max(1,Math.round(img.width*ratio));c.height=Math.max(1,Math.round(img.height*ratio));
+          c.getContext('2d').drawImage(img,0,0,c.width,c.height);data=c.toDataURL('image/jpeg',.84).split(',')[1];
+          if(data.length<=320000)break;
+        }
+        if(!data||data.length>320000)throw Error('图片过大，请裁剪相关区域后重试。');
+        pictures.push(data);
+      }finally{img.close();}
+    }
+    if(ticket!==pictureRead)return;
+    feedbackPictures=pictures;
+    for(const data of pictures){const thumb=document.createElement('img');thumb.alt='待提交截图';thumb.width=116;thumb.src='data:image/jpeg;base64,'+data;holder.append(thumb);}
+    if(pictures.length){const clear=document.createElement('button');clear.type='button';clear.className='text-button';clear.textContent='移除图片';clear.onclick=()=>{if(pictureInput().disabled)return;clearPictures();resetDiagnosticsPreview();};holder.append(clear);}
+  }catch(error){if(ticket===pictureRead){pictureInput().value='';holder.textContent=error.message;}}
+  finally{if(ticket===pictureRead)pictureBusy=false;}
+};
+function prepareFeedback(scope,feedback){
+  if(pictureBusy)throw Error('请等截图预览完成后再提交。');
+  return feedbackPictures.length?call('preview_diagnostics_upload',scope,feedback,feedbackPictures):call('preview_diagnostics_upload',scope,feedback);
 }
 $('#diagnostics-range').onchange=()=>action(async()=>{
   resetDiagnosticsPreview();
@@ -1444,24 +1762,24 @@ $('#diagnostics-feedback').oninput=()=>{
 $('#diagnostics-preview').onclick=()=>diagnosticsAction(async(scope,feedback,active)=>{
   diagnosticsToken=null;
   $('#diagnostics-upload-status').textContent='正在准备预览…';
-  const draft=await call('preview_diagnostics_upload',scope,feedback);
+  const draft=await prepareFeedback(scope,feedback);
   if(!active())return;
   diagnosticsLoad++;
   diagnosticsToken=draft.token;
   diagnosticsPreviewShown=true;
   const text=$('#capture-diagnostics-text');
-  text.value=[draft.feedback?`反馈说明\n${draft.feedback}`:'',draft.text].filter(Boolean).join('\n\n')||diagnosticsEmpty(scope);
+  text.value=[feedbackPictures.length?'附图 '+feedbackPictures.length+' 张':'',draft.feedback?`反馈说明\n${draft.feedback}`:'',draft.text].filter(Boolean).join('\n\n')||diagnosticsEmpty(scope);
   text.scrollTop=0;
   const size=draft.count===draft.shown?'':` · 预览最近 ${fmt(draft.shown,0)} 条`;
   const dates=draft.count?` · ${captureTime(draft.first_at,clock)}—${captureTime(draft.last_at,clock)}`:'';
   $('#diagnostics-upload-status').textContent=draft.count
     ?`待提交 ${fmt(draft.count,0)} 条匿名事件${draft.feedback?'和反馈说明':''}${dates}${size}`
-    :draft.feedback?'待提交反馈说明。':diagnosticsEmpty(scope);
+    :feedbackPictures.length?'待提交附图 '+feedbackPictures.length+' 张。':draft.feedback?'待提交反馈说明。':diagnosticsEmpty(scope);
 });
 $('#diagnostics-submit').onclick=()=>diagnosticsAction(async(scope,feedback,active)=>{
   $('#diagnostics-upload-status').textContent='正在提交匿名反馈…';
   if(!diagnosticsToken){
-    const draft=await call('preview_diagnostics_upload',scope,feedback);
+    const draft=await prepareFeedback(scope,feedback);
     if(!active())return;
     diagnosticsToken=draft.token;
     if(!diagnosticsToken){
@@ -1482,8 +1800,9 @@ $('#diagnostics-submit').onclick=()=>diagnosticsAction(async(scope,feedback,acti
   if(!active())return;
   diagnosticsToken=null;
   $('#diagnostics-feedback').value='';
-  const submitted=result.count?`${fmt(result.count,0)} 条日志${feedback.trim()?'和反馈说明':''}`:'反馈说明';
-  $('#diagnostics-upload-status').textContent=`已提交${result.count?' ':''}${submitted} · 回执 ${result.receipt}`;
+  const attached=feedbackPictures.length;clearPictures();
+  const submitted=[result.count&&`${fmt(result.count,0)} 条日志`,feedback.trim()&&'反馈说明',attached&&`${attached} 张附图`].filter(Boolean);
+  $('#diagnostics-upload-status').textContent=`已提交${result.count?' ':''}${submitted.join('、')} · 回执 ${result.receipt}`;
 });
 let anonymousToken=null;
 function resetAnonymousPreview(){
@@ -1667,22 +1986,136 @@ $$('[data-match-hours]').forEach(button=>button.onclick=()=>{
 });
 $('#match-time-clear').onclick=()=>{clearMatchTime();$('#custom-time').open=false;renderMatches();};
 $('#changelog-btn').onclick=()=>action(showChangelog);
-$('#release-update').onclick=()=>action(()=>call('open_releases'));
-async function checkReleaseUpdate(){
-  const api=window.pywebview?.api;
-  if(!api?.check_release_update||checkReleaseUpdate.started)return;
-  checkReleaseUpdate.started=true;
-  try{
-    const result=await api.check_release_update();
-    if(result.status!=='available')return;
-    const button=$('#release-update');
-    button.textContent=`更新 ${result.version} 可用 ↗`;
-    button.title='在浏览器打开下载页';
-    button.hidden=false;
-  }catch{ /* A version check must not interrupt recording or startup. */ }
+const activeReleaseStages=new Set(['downloading','preparing','waiting','installing']);
+const releaseStageMessages={
+  downloading:'正在下载更新…',
+  preparing:'正在校验并准备安装…',
+  waiting:'退出 Apex 后，尾迹会自动安装更新。',
+  installing:'正在安装更新，完成后尾迹会重新打开。',
+  error:'更新失败，请重试或打开发布页。',
+};
+const promptedReleaseVersions=new Set();
+let releaseUpdate=null,releaseUpdateSnapshot={stage:'idle'};
+let releaseUpdateStarting=false,releaseUpdateChecking=false;
+function releaseUpdateSize(bytes){
+  return Number.isFinite(bytes)&&bytes>0?`${fmt(bytes/1024/1024,1)} MB`:'';
 }
-if(window.pywebview?.api?.check_release_update)checkReleaseUpdate();
-else window.addEventListener('pywebviewready',checkReleaseUpdate,{once:true});
+function releaseUpdateNotes(notes){
+  if(typeof notes!=='string'||!notes.trim())return '此版本未提供摘要。';
+  const excerpt=notes.slice(0,2200).replace(/\r\n/g,'\n').replace(/^#{1,6} +/gm,'').trim();
+  return notes.length>2200?`${excerpt.trimEnd()}\n…`:excerpt;
+}
+function renderReleaseUpdate(){
+  if(!releaseUpdate)return;
+  const {version,automatic,size,notes}=releaseUpdate;
+  const {stage,total,received,message}=releaseUpdateSnapshot;
+  const active=releaseUpdateStarting||activeReleaseStages.has(stage);
+  const sidebar=$('#release-update');
+  sidebar.textContent=active?'查看更新进度':`更新 ${version} 可用`;
+  sidebar.title=`查看 ${version} 的更新内容`;
+  sidebar.hidden=false;
+  $('#release-update-title').textContent=`新版本 ${version}`;
+  const notesPanel=$('#release-update-notes'),description=releaseUpdateNotes(notes);
+  if(notesPanel.textContent!==description)notesPanel.textContent=description;
+  const hint=$('#release-update-hint');
+  const downloadSize=releaseUpdateSize(size);
+  hint.textContent=automatic
+    ? `${downloadSize?`约 ${downloadSize}。`:''}下载完成且 Apex 已退出时，尾迹将自动安装并重新打开。`
+    : '可在发布页下载适合当前版本的更新包。';
+  hint.hidden=active;
+  const button=$('#release-update-install');
+  button.hidden=!automatic;
+  button.disabled=active;
+  button.textContent=stage==='error'?'重试更新':'下载并安装';
+  $('#release-update-later').textContent=active?'收起':'稍后';
+  $('#release-update-activity').hidden=!active&&stage!=='error';
+  const status=$('#release-update-status');
+  const label=message||releaseStageMessages[stage]||'正在请求更新…';
+  if(status.textContent!==label)status.textContent=label;
+  status.classList.toggle('negative',stage==='error');
+  const progress=$('#release-update-progress'),bytes=$('#release-update-bytes');
+  const hasTotal=Number.isFinite(total)&&total>0;
+  progress.hidden=stage!=='downloading';
+  if(hasTotal){
+    progress.max=total;
+    progress.value=Math.min(Math.max(Number(received)||0,0),total);
+    bytes.textContent=`${fmt(progress.value/1024/1024,1)} / ${releaseUpdateSize(total)}`;
+  }else progress.removeAttribute('value');
+  bytes.hidden=progress.hidden||!hasTotal;
+}
+function showReleaseUpdate(){
+  if(!releaseUpdate||document.hidden||$('dialog[open]'))return;
+  renderReleaseUpdate();
+  $('#release-update-dialog').showModal();
+  promptedReleaseVersions.add(releaseUpdate.version);
+}
+function maybeShowReleaseUpdate(){
+  if(lastSerialized&&releaseUpdate&&!promptedReleaseVersions.has(releaseUpdate.version))showReleaseUpdate();
+}
+async function pollReleaseUpdate(){
+  try{
+    const snapshot=await call('release_update_status');
+    if(snapshot?.stage)releaseUpdateSnapshot=snapshot;
+  }catch{
+    // An IPC response can be lost as the app exits. The update itself runs in the background.
+  }
+  renderReleaseUpdate();
+  if(activeReleaseStages.has(releaseUpdateSnapshot.stage))setTimeout(pollReleaseUpdate,900);
+}
+async function startReleaseUpdate(){
+  if(!releaseUpdate?.automatic||releaseUpdateStarting||activeReleaseStages.has(releaseUpdateSnapshot.stage))return;
+  releaseUpdateStarting=true;
+  releaseUpdateSnapshot={stage:'idle'};
+  renderReleaseUpdate();
+  try{
+    const result=await call('start_release_update',releaseUpdate.version);
+    if(!result?.ok)throw new Error(result?.message||'无法开始更新。');
+    releaseUpdateSnapshot={stage:'downloading',total:releaseUpdate.size,received:0};
+    await pollReleaseUpdate();
+  }catch(error){
+    releaseUpdateSnapshot={stage:'error',message:error.message||releaseStageMessages.error};
+  }finally{
+    releaseUpdateStarting=false;
+    renderReleaseUpdate();
+  }
+}
+async function checkReleaseUpdate(manual=false){
+  const api=window.pywebview?.api;
+  if(!api?.check_release_update||releaseUpdateChecking)return;
+  releaseUpdateChecking=true;
+  try{
+    const result=manual?await call('check_release_update',true):await call('check_release_update');
+    if(manual)$('#check-update-status').textContent=result?.status==='current'?'已是最新正式版':result?.status==='available'?'发现新版 '+result.version:'暂时无法连接发布页，请稍后重试';
+    if(releaseUpdateStarting||activeReleaseStages.has(releaseUpdateSnapshot.stage))return;
+    if(result?.status==='current'){
+      releaseUpdate=null;
+      $('#release-update').hidden=true;
+      if($('#release-update-dialog').open)$('#release-update-dialog').close();
+      return;
+    }
+    if(result?.status!=='available'||typeof result.version!=='string')return;
+    if(releaseUpdate?.version!==result.version)releaseUpdateSnapshot={stage:'idle'};
+    const canInstall=typeof api.start_release_update==='function'&&typeof api.release_update_status==='function';
+    releaseUpdate={...result,automatic:result.automatic===true&&canInstall};
+    renderReleaseUpdate();
+    if(!manual&&state.config.auto_update&&releaseUpdate.automatic){await startReleaseUpdate();return;}
+    if(manual){$('#settings-dialog').close();showReleaseUpdate();}else if(lastSerialized)maybeShowStartupDialogs();
+  }catch{
+    if(manual)$('#check-update-status').textContent='检查失败，请稍后重试';
+    // A version check must not interrupt recording or startup.
+  }finally{releaseUpdateChecking=false;}
+}
+function startReleaseChecks(){
+  checkReleaseUpdate();
+  setInterval(checkReleaseUpdate,65*60*1000);
+}
+$('#check-update-btn').onclick=async()=>{if(releaseUpdateChecking)return; const btn=$('#check-update-btn');btn.disabled=true;$('#check-update-status').textContent='正在检查…';try{await checkReleaseUpdate(true);}finally{btn.disabled=false;}};
+$('#release-update').onclick=showReleaseUpdate;
+$('#release-update-install').onclick=startReleaseUpdate;
+$('#release-update-page').onclick=()=>action(()=>call('open_releases'));
+document.addEventListener('close',()=>{if(releaseUpdate&&lastSerialized)maybeShowStartupDialogs();},true);
+if(window.pywebview?.api?.check_release_update)startReleaseChecks();
+else window.addEventListener('pywebviewready',startReleaseChecks,{once:true});
 $$('[data-filter]').forEach(el=>el.onclick=()=>{markResultFilter(el.dataset.filter);renderMatches();});
 $('#settings-btn').onclick=showSettings;
 $('#settings-form').oninput=event=>{

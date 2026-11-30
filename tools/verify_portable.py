@@ -167,10 +167,30 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 $assembly = [System.Reflection.Assembly]::LoadFrom($env:DIVETRAIL_VERIFY_SETUP)
 $flags = [System.Reflection.BindingFlags]::Static -bor [System.Reflection.BindingFlags]::NonPublic
-$install = $assembly.GetType('WindowsSetup', $true).GetMethod('Install', $flags)
+$type = $assembly.GetType('WindowsSetup', $true)
+$install = $type.GetMethod('Install', $flags)
+$update = $type.GetMethod('InstallVerifiedUpdate', $flags)
 $payload = $assembly.GetManifestResourceStream('MatchLogPayload')
 try {
-    $install.Invoke($null, @($payload, $env:DIVETRAIL_VERIFY_TARGET, $assembly.GetName().Version))
+    $target = $env:DIVETRAIL_VERIFY_TARGET
+    if ($null -eq $update) {
+        $install.Invoke($null, @($payload, $target, $assembly.GetName().Version))
+    } else {
+        New-Item -Path $target -ItemType Directory -Force | Out-Null
+        $marker = Join-Path $target '.divetrail-install'
+        $documents = Join-Path (Split-Path -Parent $target) 'sample-user-records.txt'
+        [IO.File]::WriteAllText($marker, '1.0.0.0')
+        [IO.File]::WriteAllText($documents, 'synthetic user records')
+        try {
+            $update.Invoke($null, @($payload, $target, $assembly.GetName().Version, [version]'0.0.1'))
+            throw 'The updater accepted an unexpected installed version'
+        } catch {
+            if ($_.Exception.GetBaseException().GetType() -ne [InvalidOperationException]) { throw }
+        }
+        if ([IO.File]::ReadAllText($marker) -ne '1.0.0.0') { throw 'Version rejection modified the installation' }
+        $update.Invoke($null, @($payload, $target, $assembly.GetName().Version, [version]'1.0.0'))
+        if ([IO.File]::ReadAllText($documents) -ne 'synthetic user records') { throw 'User records changed' }
+    }
 } finally { $payload.Dispose() }
 '''
         env = dict(clean_env(), DIVETRAIL_VERIFY_SETUP=str(setup_path), DIVETRAIL_VERIFY_TARGET=str(bundle))
@@ -193,7 +213,7 @@ def verify_extracted(public):
 
     class ProbeApi(app.Api):
         def check_release_update(self):
-            return {'status': 'available', 'version': '99.0.0'}
+            return {'status': 'available', 'version': '99.0.0', 'automatic': False, 'notes': '测试新功能'}
 
         def _start(self):
             self._window.create_file_dialog = lambda *args, **kwargs: [str(report)]
@@ -217,6 +237,10 @@ def verify_extracted(public):
                                    document.querySelector('#profile-scan-btn').textContent === '开始识别' &&
                                    document.querySelector('#profile-setup-form [name=self_name]').value === ''""")
                 eval_js("document.querySelector('#profile-setup-dialog').close()")
+                wait_until(lambda: eval_js("""document.querySelector('#release-update-dialog')?.open &&
+                           document.querySelector('#release-update-notes')?.textContent === '测试新功能'"""),
+                           'new version notes popup')
+                eval_js("document.querySelector('#release-update-later').click()")
                 eval_js("document.querySelector('#usage-btn').click()")
                 assert eval_js("""document.querySelector('#usage-dialog').open &&
                                    document.querySelector('#usage-dialog kbd').textContent === 'F8'""")

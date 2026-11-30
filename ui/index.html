@@ -7,7 +7,18 @@
 <link rel="icon" href="assets/brand/divetrail-mark.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desktop.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="maps.css">
 </head>
 <body>
-<div class="window-titlebar"><div class="pywebview-drag-region window-drag"><img src="assets/brand/divetrail-mark.svg" alt=""><span>DiveTrail · 尾迹</span><small>Apex Legends match history and squad stats</small></div><div class="window-buttons"><button data-window="minimize" aria-label="最小化">─</button><button data-window="maximize" aria-label="最大化或还原">□</button><button data-window="close" class="window-close" aria-label="收起到托盘" title="收起到托盘">×</button></div></div>
+<div class="window-resize-handles" aria-hidden="true">
+  <i data-resize-edge="n"></i><i data-resize-edge="e"></i><i data-resize-edge="s"></i><i data-resize-edge="w"></i>
+  <i data-resize-edge="nw"></i><i data-resize-edge="ne"></i><i data-resize-edge="sw"></i><i data-resize-edge="se"></i>
+</div>
+<div class="window-titlebar">
+  <div class="pywebview-drag-region window-drag"><img src="assets/brand/divetrail-mark.svg" alt=""><span>DiveTrail · 尾迹</span><small>Apex Legends match history and squad stats</small></div>
+  <div class="window-buttons">
+    <button type="button" data-window="minimize" aria-label="最小化" title="最小化"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
+    <button type="button" data-window="maximize" aria-label="最大化" title="最大化"><svg viewBox="0 0 16 16" aria-hidden="true"><rect class="maximize-glyph" x="3.25" y="3.25" width="9.5" height="9.5" rx=".5"/><path class="restore-glyph" d="M6 3h7v7m-10-4h7v7H3z"/></svg></button>
+    <button type="button" data-window="close" class="window-close" aria-label="收起到托盘" title="收起到托盘"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
+  </div>
+</div>
 <aside class="sidebar">
   <button class="brand" id="website-btn" type="button" aria-label="打开 DiveTrail 官网" title="打开 DiveTrail 官网"><img src="assets/brand/divetrail-mark.svg" alt=""><div>DiveTrail<small>尾迹</small></div></button>
   <nav aria-label="主导航">
@@ -23,14 +34,13 @@
       <button class="nav" id="capture-diagnostics-btn" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v5h5M8 12h8M8 16h8"/></svg>采集日志</button>
       <button class="nav" id="settings-btn" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></svg>设置</button>
     </div>
-    <button class="text-button release-update" id="release-update" hidden></button>
-    <div class="sidebar-profile"><div class="avatar apex-avatar"><svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></div><strong id="profile-name">捍卫者</strong><button class="version" id="changelog-btn" aria-label="查看版本历史" title="版本历史">1.0.0</button></div>
+    <button type="button" class="text-button release-update" id="release-update" aria-haspopup="dialog" hidden></button>
+    <div class="sidebar-profile"><div class="avatar apex-avatar"><svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></div><strong id="profile-name">捍卫者</strong><button class="version" id="changelog-btn" aria-label="查看版本历史" title="版本历史">1.0.7</button></div>
   </div>
 </aside>
 <main>
-  <header class="topbar"><span class="season-chip" id="ranked-map-caption">排位地图 · —</span><div class="capture-status"><i id="capture-dot"></i><div><strong id="capture-state">准备就绪</strong><small id="capture-message">等待 Apex</small><progress id="recognition-progress" max="3" aria-label="对局识别进度" hidden></progress></div></div></header>
+  <header class="topbar"><h1 id="page-title">战绩概览</h1><span class="season-chip" id="ranked-map-caption">排位地图 · —</span><div class="capture-status"><i id="capture-dot"></i><div><strong id="capture-state">准备就绪</strong><small id="capture-message">等待 Apex</small><progress id="recognition-progress" max="3" aria-label="对局识别进度" hidden></progress></div></div></header>
   <div class="content">
-    <div class="page-heading"><h1 id="page-title">战绩概览</h1></div>
     <aside id="profile-notice" class="panel profile-notice" hidden><div><h2 id="profile-notice-title">首次使用 · 请设置档案</h2><p id="profile-notice-message"></p></div><button type="button" class="button primary" id="profile-setup">设置档案</button></aside>
     <aside id="profile-change-notice" class="panel profile-notice" hidden><div><h2>检测到昵称变化</h2><p id="profile-change-message"></p></div><button type="button" class="button primary" id="profile-change-open">核对档案</button></aside>
     <section id="overview-view">
@@ -50,28 +60,42 @@
           </div>
         </article>
         <article class="panel trend-panel">
-          <div class="panel-heading"><h2>上分轨迹</h2></div>
+          <div class="panel-heading">
+            <div class="chart-heading">
+              <h2 tabindex="0" aria-describedby="rank-chart-key">上分轨迹 <small id="chart-unit" class="subtle" hidden title="未取得可用的总 RP 基准，显示所选范围内已记录的累计变化">累计变化</small></h2>
+              <ul id="rank-chart-key" class="rank-chart-key">
+                <li><i class="chart-key-gain"></i>绿色 · 总 RP 上升</li>
+                <li><i class="chart-key-loss"></i>红色 · 总 RP 下降</li>
+                <li><i class="chart-key-adjustment"></i>黄色 · RP 校准</li>
+                <li><i class="chart-key-solid"></i>实线 · 连续记录</li>
+                <li><i class="chart-key-gap"></i>虚线 · 快照推算、数据缺失、校准或跨赛段</li>
+              </ul>
+            </div>
+            <button type="button" class="text-button" id="share-overview-btn" aria-haspopup="dialog">分享战绩</button>
+          </div>
           <div id="chart"></div>
-          <div class="trend-footer"><div id="chart-caption" class="chart-caption"></div><button type="button" class="text-button" id="share-overview-btn" aria-haspopup="dialog">分享战绩</button></div>
         </article>
       </div>
       <div class="section-title"><h2 id="metrics-title">过去 12 小时表现</h2><div class="metrics-controls"><span id="metrics-caption"></span><div class="overview-tools">
         <div class="time-buttons" role="group" aria-label="战绩范围"><button type="button" data-overview-range="12">12 小时</button><button type="button" data-overview-range="24">24 小时</button><button type="button" data-overview-range="30">近 30 局</button><button type="button" data-overview-range="all">本赛段</button></div>
       </div></div></div><div class="metrics" id="metrics"></div>
-      <div class="section-title"><h2>最近对局 <span id="recent-count"></span></h2><div class="section-actions"><button class="text-button" data-nav="matches">全部记录</button></div></div><div class="panel table-panel" id="recent-table"></div>
+      <div class="section-title"><h2>最近对局 <span id="recent-count"></span></h2><div class="section-actions"><button class="text-button" data-nav="matches" data-all-matches>全部记录</button></div></div><div class="panel table-panel" id="recent-table"></div>
       <section class="performance-section" id="performance-insights" aria-label="对局表现细分"></section>
       <div class="analysis-grid"><article class="hero-panel" id="hero-panel"><div class="hero-grid-art"></div><div class="hero-copy"><span class="eyebrow">ONE MORE DROP.</span><h2 id="hero-line">猎杀来了<br>也是两枪。</h2><div class="hero-signature"><div><span id="hero-name">VANTAGE / 万蒂奇</span><small id="hero-skin"></small></div><button class="icon-button" id="shuffle-hero" aria-label="换个英雄" title="换个英雄">↻</button></div></div><div class="hero-art-frame" id="hero-art-frame"><img id="hero-art" class="hero-art" src="assets/brand/divetrail-mark.svg" alt="万蒂奇"></div></article><article class="panel friends-panel"><div class="panel-heading"><h2>固定队友</h2><div class="metrics-controls"><button type="button" class="text-button" id="friends-recent-btn" aria-haspopup="dialog" title="按首页当前范围查看每位队友的场均数据和近期伤害">最近表现</button><button type="button" class="text-button" data-nav="teammates" title="查看完整的玩家档案和英雄使用数据">玩家档案</button></div></div><div id="friends-list"></div></article></div>
-      <section class="panel profile-panel" id="profile-panel"><div class="panel-heading"><div><span class="eyebrow">PLAYER SNAPSHOT</span><h2>个人数据</h2></div><span id="profile-snapshot-time" class="subtle"></span></div><div id="profile-snapshot-content"></div></section>
+      <section class="panel profile-panel" id="profile-panel">
+        <div class="panel-heading"><h2>赛季数据</h2><label class="profile-season-control">赛季<select id="profile-season-select" aria-label="选择个人数据赛季"></select></label></div>
+        <div id="profile-snapshot-content"></div>
+      </section>
     </section>
     <section id="matches-view" hidden>
       <div class="panel match-toolbar">
         <label class="search-field"><span>⌕</span><input id="match-search" placeholder="搜索玩家" aria-label="搜索玩家"></label>
-        <select id="mode-filter" aria-label="筛选模式"><option value="all">全部模式</option><option value="ranked">排位</option><option value="casual">匹配</option><option value="event">活动</option></select>
-        <div class="filters"><button class="filter active" data-filter="all" aria-pressed="true">全部</button><button class="filter" data-filter="wins" aria-pressed="false">吃鸡</button></div>
+        <select id="mode-filter" aria-label="筛选模式"><option value="all">全部模式</option><option value="ranked">排位</option><option value="casual">匹配</option><option value="event">活动</option><option value="unknown">待识别</option></select>
+        <div class="filters"><button class="filter active" data-filter="all" aria-pressed="true">全部</button><button class="filter" data-filter="wins" aria-pressed="false">吃鸡</button><button class="filter" data-filter="top5" aria-pressed="false">前五</button></div>
         <select id="status-filter" aria-label="筛选状态"><option value="all">全部状态</option><option value="recorded">已记录</option><option value="incomplete">待补全</option><option value="snapshot">最后快照</option><option value="ongoing" hidden>进行中</option></select>
         <details id="custom-time"><summary class="button" id="match-time-label">全部时间</summary>
           <div class="panel custom-time-menu">
-            <span class="subtle">对局时间 · UTC+8</span>
+            <span class="subtle">对局时间</span>
             <div class="time-buttons" role="group" aria-label="对局时间范围">
               <button type="button" data-match-hours="all" aria-pressed="true">全部时间</button>
               <button type="button" data-match-hours="12" aria-pressed="false">近 12 小时</button>
@@ -129,8 +153,11 @@
   <dl class="profile-identity"><div><dt>当前档案</dt><dd id="profile-change-current"></dd></div><div><dt>大厅昵称</dt><dd id="profile-change-detected"></dd></div></dl>
   <div class="profile-choice"><strong>新建档案</strong><p>适用于切换账号。旧档案保留，新昵称使用独立战绩。</p></div>
   <div class="profile-choice"><strong>合并到原档案</strong><p>适用于同一账号改名。合并前会自动备份数据库。</p></div>
+  <fieldset class="profile-name-options"><legend>合并后显示的昵称</legend><label><input type="radio" name="profile_preferred_name" value="current" checked><span id="profile-keep-current"></span></label><label><input type="radio" name="profile_preferred_name" value="detected"><span id="profile-keep-detected"></span></label></fieldset>
+  <div class="profile-recheck"><button type="button" class="button" id="profile-change-recheck">重新截图确认</button><p id="profile-change-recheck-status" role="status"></p></div>
+  <p class="subtle profile-change-recording">核对期间继续记录到当前档案。识别有误时可选择「保留当前档案」。</p>
   <p class="profile-change-error" id="profile-change-error" role="alert" hidden></p>
-  <div class="dialog-footer profile-change-actions"><button type="button" class="text-button" data-close="profile-change-dialog" autofocus>暂不处理</button><button type="button" class="button" data-profile-choice="new">新建档案</button><button type="button" class="button primary" data-profile-choice="merge">备份并合并</button></div>
+  <div class="dialog-footer profile-change-actions"><button type="button" class="text-button" data-profile-choice="keep" autofocus>保留当前档案</button><button type="button" class="button" data-profile-choice="new">新建档案</button><button type="button" class="button primary" data-profile-choice="merge">备份并合并</button></div>
 </dialog>
 <dialog id="usage-dialog" aria-labelledby="usage-title">
   <div class="dialog-header"><h2 id="usage-title">使用说明</h2><button type="button" class="icon-button" data-close="usage-dialog" aria-label="关闭">×</button></div>
@@ -146,10 +173,18 @@
 <dialog id="settings-dialog" aria-labelledby="settings-title">
   <form id="settings-form" novalidate>
     <div class="dialog-header"><h2 id="settings-title">设置</h2><button class="icon-button" type="button" data-close="settings-dialog" aria-label="关闭">×</button></div>
-    <div class="settings-columns">
-      <section class="settings-section" aria-labelledby="settings-profile-title">
+    <div class="settings-content">
+      <div class="settings-categories" role="group" aria-label="设置分类">
+        <button class="button" type="button" data-settings-category="profile" aria-pressed="true" aria-controls="settings-profile">账户与显示</button>
+        <button class="button" type="button" data-settings-category="game" aria-pressed="false" aria-controls="settings-game">采集与音效</button>
+        <button class="button" type="button" data-settings-category="retention" aria-pressed="false" aria-controls="settings-retention">截图保留</button>
+        <button class="button" type="button" data-settings-category="highlights" aria-pressed="false" aria-controls="settings-highlights">精彩对局</button>
+      </div>
+      <div class="settings-columns" data-active-category="profile">
+      <section id="settings-profile" class="settings-section" aria-labelledby="settings-profile-title">
         <h3 id="settings-profile-title">账户与显示</h3>
         <label class="settings-field">我的昵称<input name="self_name" required maxlength="64"></label>
+        <label class="settings-toggle" title="大厅识别到其他昵称时仍记入当前档案。切换账号前请先关闭。"><input type="checkbox" name="lock_profile_id"><span>锁定游戏 ID<small>识别到其他昵称也记入当前档案</small></span></label>
         <div class="form-row">
           <label class="settings-field">固定队友 1<input name="friend_one" maxlength="64" placeholder="选填"></label>
           <label class="settings-field">固定队友 2<input name="friend_two" maxlength="64" placeholder="选填"></label>
@@ -165,10 +200,11 @@
           </div>
         </div>
       </section>
-      <section class="settings-section" aria-labelledby="settings-game-title">
+      <section id="settings-game" class="settings-section" aria-labelledby="settings-game-title">
         <div class="setting-inline settings-recording-heading"><h3 id="settings-game-title">采集与音效</h3><button type="button" class="button" id="record-control">暂停记录</button></div>
         <div class="settings-group">
           <label class="settings-toggle settings-disabled" title="结算页打开后仍会自动识别"><input type="checkbox" name="auto_switch" disabled><span>自动采集结算页<small>自动切页暂不可用</small></span></label>
+          <label class="settings-toggle"><input type="checkbox" name="auto_update"><span>自动下载并安装新版<small>仅正式发布版；等待 Apex 退出后安装</small></span></label>
           <label class="settings-toggle" title="游戏在前台时延后识别任务，减少局内资源占用"><input type="checkbox" name="low_impact"><span>游戏优先<small>局内仅采集，结算后识别</small></span></label>
           <label class="settings-toggle"><input type="checkbox" name="debug_mode">调试状态</label>
           <label class="settings-toggle"><input type="checkbox" name="start_on_login">登录 Windows 后启动</label>
@@ -184,7 +220,7 @@
           <label class="settings-toggle"><input type="checkbox" name="sound_rank_enabled">RP 已核验</label>
         </div>
       </section>
-      <section class="settings-section" aria-labelledby="settings-retention-title">
+      <section id="settings-retention" class="settings-section" aria-labelledby="settings-retention-title">
         <h3 id="settings-retention-title">截图保留</h3>
         <div class="settings-group">
           <label class="settings-toggle"><input type="checkbox" name="auto_cleanup">定期清理截图</label>
@@ -201,7 +237,7 @@
           <div class="data-buttons"><button type="button" class="button" id="backup-export" title="将本地战绩打包为 .matchlog 备份">导出备份</button><button type="button" class="button" id="backup-import">导入备份</button><button type="button" class="button" data-open-folder="data">打开目录</button><button type="button" class="button danger-button" id="reset-btn" title="清空战绩、分数校准和截图，需再次确认">重置数据</button></div>
         </div>
       </section>
-      <section class="settings-section" aria-labelledby="settings-highlights-title">
+      <section id="settings-highlights" class="settings-section" aria-labelledby="settings-highlights-title">
         <h3 id="settings-highlights-title">精彩对局</h3>
         <div class="settings-group">
           <label class="settings-inline-number"><span>高光保留</span><span><input type="number" name="highlight_days" min="0" max="3650" required>天</span></label>
@@ -219,8 +255,12 @@
           <small class="settings-note">满足任一条件即可，填 0 关闭该条件。</small>
         </div>
       </section>
+      </div>
     </div>
-    <div class="dialog-footer"><span id="settings-save-status" role="status">设置自动保存</span><button class="button" type="submit">完成</button></div>
+    <div class="dialog-footer">
+      <div class="settings-status"><span id="settings-save-status" role="status">设置自动保存</span><span id="check-update-status" role="status" class="subtle"></span></div>
+      <div class="settings-actions"><button class="button" type="button" id="check-update-btn">检查更新</button><button class="button" type="submit">完成</button></div>
+    </div>
   </form>
 </dialog>
 <dialog id="import-preview-dialog" aria-labelledby="import-preview-title">
@@ -240,10 +280,15 @@
     <label for="diagnostics-feedback" class="diagnostics-feedback-label">反馈说明 <span class="subtle">选填</span></label>
     <textarea id="diagnostics-feedback" rows="2" maxlength="1000" placeholder="发生了什么？可附上大致的对局时间" aria-describedby="diagnostics-feedback-hint"></textarea>
     <p id="diagnostics-feedback-hint" class="subtle">最多 1,000 字。说明会原样发送，请避开账号、联系方式和本机路径。</p>
+    <details class="feedback-images"><summary>附上相关截图（选填）</summary>
+      <p class="subtle">在数据目录的 capture 中选择：分数看 rank，三人战绩看 summary，局内分数、头像和剩余队数看 hud；大厅 ID 和段位看 lobby，赛季数据看 profiles，未分类的原图看 draft。</p>
+      <input type="file" id="feedback-pictures" multiple accept="image/png,image/jpeg,image/webp" aria-label="选择问题截图">
+      <p class="subtle">最多 2 张。图片可能含游戏 ID，请先遮挡不想分享的内容。仅在点击提交后上传。</p><div id="feedback-thumbs"></div>
+    </details>
     <fieldset id="diagnostics-range"><legend>随反馈发送</legend>
       <label><input type="radio" name="diagnostics-range" value="24h" checked>最近 24 小时日志</label>
       <label><input type="radio" name="diagnostics-range" value="all">全部保留日志</label>
-      <label><input type="radio" name="diagnostics-range" value="none">仅发送说明</label>
+      <label><input type="radio" name="diagnostics-range" value="none">不附日志</label>
     </fieldset>
     <div class="diagnostics-upload-footer">
       <p id="diagnostics-upload-status" role="status" class="subtle">匿名日志包含采集时间、事件类型和报告内编号。</p>
@@ -307,5 +352,21 @@
 <dialog id="image-dialog"><div class="dialog-header"><h2>原始截图</h2><button class="icon-button" data-close="image-dialog">×</button></div><img id="evidence-image" alt="原始游戏截图"></dialog>
 <dialog id="changelog-dialog" aria-labelledby="changelog-title"><div class="dialog-header"><div><span class="eyebrow">WHAT'S NEW</span><h2 id="changelog-title">版本历史</h2></div><button class="icon-button" data-close="changelog-dialog" aria-label="关闭">×</button></div><div id="changelog-content"></div><details id="tray-mascot" class="tray-mascot" hidden><summary>托盘彩蛋</summary><img src="assets/brand/divetrail-mascot.svg" alt="叼玫瑰的小水怪"></details></dialog>
 <dialog id="new-match-dialog"><form id="new-match-form"><div class="dialog-header"><h2>添加对局记录</h2><button class="icon-button" type="button" data-close="new-match-dialog">×</button></div><div class="form-row"><label>对局时间<input name="time" type="datetime-local" required></label><label>模式<select name="mode"><option value="ranked">排位</option><option value="casual">匹配</option><option value="event">活动</option></select></label><label>排名<input name="placement" type="number" min="1" max="30"></label><label>本局 RP<input name="delta" type="number" min="-3000" max="3000"></label></div><div id="manual-players"></div><div class="dialog-footer"><span>只填已知数据</span><button type="submit" class="button primary">保存记录</button></div></form></dialog><div id="toast" class="toast" role="status" hidden></div><datalist id="hero-names"></datalist>
+<dialog id="release-update-dialog" aria-labelledby="release-update-title">
+  <div class="dialog-header"><h2 id="release-update-title">新版本可用</h2><button type="button" class="icon-button" data-close="release-update-dialog" aria-label="关闭">×</button></div>
+  <h3>本次更新</h3>
+  <p id="release-update-notes" tabindex="0"></p>
+  <p id="release-update-hint" class="subtle"></p>
+  <div id="release-update-activity" hidden>
+    <p id="release-update-status" role="status"></p>
+    <progress id="release-update-progress" aria-label="更新下载进度" hidden></progress>
+    <small id="release-update-bytes" aria-hidden="true" hidden></small>
+  </div>
+  <div class="dialog-footer">
+    <button type="button" class="text-button" id="release-update-page">查看发布页</button>
+    <button type="button" class="button" id="release-update-later" data-close="release-update-dialog" autofocus>稍后</button>
+    <button type="button" class="button primary" id="release-update-install" hidden>下载并安装</button>
+  </div>
+</dialog>
 <script src="climb-chart.js"></script><script src="match-filters.js"></script><script src="overview.js"></script><script src="maps.js"></script><script src="app.js"></script><script src="window-layout.js"></script>
 </body></html>

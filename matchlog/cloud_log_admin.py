@@ -123,7 +123,7 @@ def write_export(target, query):
                     bounds += f' AND (owner, receipt, batch_index) > ({_literal(owner)}, {_literal(receipt)}, {index})'
                 rows = query(
                     'SELECT owner, receipt, batch_index, batch_total, requested_range, client_version, '
-                    "received_at::text, events::text, to_jsonb(batch)->>'feedback' "
+                    "received_at::text, events::text, jsonb_build_object('note',to_jsonb(batch)->'feedback','pictures',to_jsonb(batch)->'pictures')::text "
                     'FROM matchlog_private.capture_log_batches AS batch '
                     f'WHERE {bounds} ORDER BY owner, receipt, batch_index LIMIT {PAGE_SIZE}'
                 )
@@ -142,7 +142,10 @@ def write_export(target, query):
                         'batch_total': int(total), 'events': events,
                     }
                     if feedback:
-                        item['feedback'] = feedback
+                        meta=json.loads(feedback) if feedback.startswith('{"') else {}
+                        if meta.get('pictures'):item['pictures']=meta['pictures']
+                        if meta.get('note'):item['feedback']=meta['note']
+                        if not meta:item['feedback']=feedback
                     write(item)
                     batch_count += 1
                     event_count += len(events)

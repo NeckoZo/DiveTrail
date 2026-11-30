@@ -17,6 +17,46 @@ for method in ['GetClientRect','ClientToScreen']:
     getattr(user32,method).argtypes=[W.HWND,C.c_void_p]
 
 
+APEX_PROCESSES = {'r5apex.exe', 'r5apex_dx12.exe'}
+
+
+def apex_running():
+    """Check the process list even when the Apex window is minimized."""
+    class ProcessEntry(C.Structure):
+        _fields_ = [
+            ('size', W.DWORD), ('usage', W.DWORD), ('pid', W.DWORD),
+            ('heap', C.c_size_t), ('module', W.DWORD), ('threads', W.DWORD),
+            ('parent', W.DWORD), ('priority', W.LONG), ('flags', W.DWORD),
+            ('exe', W.WCHAR * 260),
+        ]
+
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    snapshot = kernel.CreateToolhelp32Snapshot
+    snapshot.argtypes = (W.DWORD, W.DWORD)
+    snapshot.restype = W.HANDLE
+    handle = snapshot(0x0002, 0)
+    if handle == W.HANDLE(-1).value:
+        raise C.WinError(C.get_last_error())
+    first, next_entry = kernel.Process32FirstW, kernel.Process32NextW
+    for step in (first, next_entry):
+        step.argtypes = (W.HANDLE, C.POINTER(ProcessEntry))
+        step.restype = W.BOOL
+    kernel.CloseHandle.argtypes = (W.HANDLE,)
+    entry = ProcessEntry(size=C.sizeof(ProcessEntry))
+    try:
+        step = first
+        while step(handle, C.byref(entry)):
+            if entry.exe.lower() in APEX_PROCESSES:
+                return True
+            step = next_entry
+        error = C.get_last_error()
+        if error != 18:  # ERROR_NO_MORE_FILES
+            raise C.WinError(error)
+        return False
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def dpi_aware():
     try:
         if user32.SetProcessDpiAwarenessContext(C.c_void_p(-4)):
@@ -40,7 +80,7 @@ def foreground_game():
         n=W.DWORD(len(buf))
         if not kernel32.QueryFullProcessImageNameW(process,0,buf,C.byref(n)):
             return None
-        if Path(buf.value).name.lower() not in ('r5apex.exe','r5apex_dx12.exe'):
+        if Path(buf.value).name.lower() not in APEX_PROCESSES:
             return None
     finally:
         kernel32.CloseHandle(process)
@@ -97,6 +137,15 @@ def capture_scout(include_bottom=True):
     return top,bottom,game
 
 
+def profile_selector_signature(game):
+    """Compare just the fixed text of the season selector, excluding the dropdown arrow."""
+    import mss
+    if foreground_game()!=game:raise RuntimeError('窗口已切换')
+    with mss.mss() as grabber:label=_grab_box(grabber,game,(.70,.15,.91,.195))
+    if foreground_game()!=game:raise RuntimeError('窗口已切换')
+    return label.convert('L').resize((100,12)).point(lambda v:255 if v>170 else 0).tobytes()
+
+
 def capture_lobby_probe(game):
     import mss
     if foreground_game()!=game:raise RuntimeError('窗口已切换')
@@ -132,7 +181,7 @@ def capture_hud_candidate(game, top, scope, round_id, captured_at):
     from matchlog.heroes import NAME_BOXES
     if foreground_game()!=game:raise RuntimeError('游戏窗口已切换，已跳过本次采集')
     width,height=game['width'],game['height']
-    box=(round(width*.75),round(height*.065),width,round(height*.125))
+    box=(round(width*.75),round(height*.015),width,round(height*.14))
     name_box=NAME_BOXES[2]
     footer_box=(0,.963,.32,1)
     with mss.mss() as grabber:
@@ -164,9 +213,9 @@ def capture_backup_regions(kind, game, top, bottom, *, roster=True):
         with mss.mss() as grabber:name=_grab_box(grabber,game,LOBBY_NAME_SEARCH_BOX)
         image.paste(name,(round(w*LOBBY_NAME_SEARCH_BOX[0]),round(h*LOBBY_NAME_SEARCH_BOX[1])))
     else:
-        box=(round(w*.75),round(h*.065),round(w*.925),round(h*.115))
+        box=(round(w*.75),round(h*.065),round(w*.925),round(h*.125))
         image.paste(top.crop(box),box[:2])
-        rank_box=(round(w*.94),round(h*.073),w,round(h*.118))
+        rank_box=(round(w*.925),round(h*.015),w,round(h*.14))
         image.paste(top.crop(rank_box),rank_box[:2])
         from matchlog.heroes import NAME_BOXES
         squad_box=(.025,.74,.225,.965) if roster else NAME_BOXES[2]

@@ -181,7 +181,7 @@ class Community:
                 'requested_season':season, 'requested_split':str(split), 'requested_mode':mode,
             })
 
-    def preview_diagnostics(self, diagnostics, scope, version, feedback=''):
+    def preview_diagnostics(self, diagnostics, scope, version, feedback='', pictures=None):
         if scope not in ('24h', 'all', 'none'):
             raise ValueError('请选择日志范围')
         if not isinstance(feedback, str):
@@ -193,10 +193,14 @@ class Community:
         rows = [] if scope == 'none' else diagnostics.retained_events(now - 86400 if scope == '24h' else 0, now)
         events = [(round(at * 1000), code, phase, job, rid) for at, code, phase, job, rid in rows]
         report = {'range': scope, 'version': version, 'events': events}
+        if pictures is not None:
+            from matchlog.feedback_images import validated_images
+            images=validated_images(pictures)
+            if images:report['pictures']=images
         if feedback:
             report['feedback'] = feedback
         receipt = self._digest(report)
-        token = secrets.token_urlsafe(18) if rows or feedback else None
+        token = secrets.token_urlsafe(18) if rows or feedback or report.get('pictures') else None
         with self._lock:
             self._diagnostic_preview = (token, now + 900, receipt, report) if token else None
         excerpt = rows[-400:]
@@ -226,6 +230,9 @@ class Community:
                 if index == 0 and 'feedback' in report:
                     payload['feedback'] = report['feedback']
                 function = 'matchlog_submit_diagnostics_v2' if 'feedback' in payload else 'matchlog_submit_diagnostics_v1'
+                if index==0 and report.get('pictures'):
+                    payload['pictures']=report['pictures']
+                    function='matchlog_submit_diagnostics_v3'
                 result = self._rpc(state, function, {'batch': payload})
                 if not isinstance(result, dict) or result.get('accepted') != len(batch):
                     raise ValueError('腾讯云未确认完整反馈，可以重试提交')

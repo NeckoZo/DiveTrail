@@ -40,7 +40,13 @@ def missing_fields(match, own_name=None):
 
 def record_status(match, own_name=None):
     missing=missing_fields(match,own_name)
-    if match.get('record_source')=='last_snapshot':
+    from matchlog.display_values import display_score
+    score,source=display_score(match)
+    if match.get('record_source')=='last_snapshot' or source=='最后快照':
+        players=(match.get('summary') or {}).get('players') or []
+        own=next((p for p in players if nickname(p.get('name') or '')==nickname(own_name or match.get('account') or '')), {})
+        if type(own.get('kills')) is int and own['kills']>=0 and score is not None:
+            return {'code':'recorded','complete':True,'label':'已修正' if match.get('corrected') else '已记录','missing':[]}
         return {'code':'snapshot','complete':False,'label':'最后快照','snapshot':True,'missing':[]}
     if missing or not summary_complete(match.get('summary'),own_name):
         return {'code':'incomplete','complete':False,'label':'待补全','missing':missing}

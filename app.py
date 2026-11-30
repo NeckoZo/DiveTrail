@@ -7,6 +7,7 @@ import json
 import logging
 import threading
 import time
+from matchlog.map_rotation import MAP_CATALOG, map_label
 from datetime import datetime,timezone,timedelta
 from matchlog.season_calendar import SeasonCalendar,aware_time
 
@@ -36,6 +37,7 @@ class Api:
         self._title=APP_NAME
         self._desktop=desktop
         self._portable=False
+        self._installed=False
         self._stop=threading.Event()
         self._requested=threading.Event()
         self._manual_lock=threading.Lock()
@@ -105,6 +107,9 @@ class Api:
         self._release_version=json.loads((ROOT/'ui/changelog.json').read_text(encoding='utf-8'))['version']
         from matchlog.release_updates import ReleaseUpdates
         self._updates=ReleaseUpdates(self._release_version)
+        from matchlog.desktop_updates import DesktopUpdates
+        self._desktop_updates=DesktopUpdates(self._updates,ROOT,self._release_version,self._stop,
+                                            self._close_for_update)
         from matchlog.community import Community
         self._community=Community(self._store.root)
         from matchlog.cloud_log_admin import CloudLogAdmin
@@ -137,8 +142,8 @@ class Api:
         if path.suffix.lower()!='.jsonl':path=path.with_suffix('.jsonl')
         return write_export(path,lambda sql:query_cloud_rows(command,sql))
 
-    def preview_diagnostics_upload(self, scope, feedback=''):
-        return self._community.preview_diagnostics(self._diagnostics, scope, self._release_version, feedback)
+    def preview_diagnostics_upload(self, scope, feedback='', pictures=None):
+        return self._community.preview_diagnostics(self._diagnostics, scope, self._release_version, feedback, pictures)
 
     def upload_diagnostics(self, token):
         return self._community.upload_diagnostics(token)
@@ -386,53 +391,99 @@ class Api:
 
     def _check_lobby_profile(self, image, captured_at, game=None):
         """Do not attribute a live lobby rank to a different known player."""
-        current=self._store.settings()['self_name']
+        from matchlog.profile_rename import profile_identities,remember_profile_identity
+        config=self._store.settings()
+        current=config['self_name']
         name=self._ocr.read_lobby_name(image,expanded=True)
         if nickname(self._store.settings()['self_name'])!=nickname(current):
             return False
         pending=self._runtime.get('profile_change')
         if not name:
             self._lobby_name_sighting=None
+            if pending and pending.get('rechecking'):
+                pending.update(recheck_message='未读到可靠昵称，请让大厅保持在前台。')
             return not pending
         owner,key=nickname(current),nickname(name)
-        if owner==key:
+        if key in profile_identities(self._store):
             self._lobby_name_sighting=None
             self._runtime.pop('profile_change',None)
             return True
-        if pending and nickname(pending['detected'])==key:
+        ignored=getattr(self,'_ignored_lobby_identity',None)
+        if ignored and ignored[0]==key and time.monotonic()<ignored[1]:
+            return False
+        if (pending and nickname(pending['detected'])==key and not pending.get('rechecking')
+                and not config['lock_profile_id']):
             self._lobby_name_sighting=None
             return False
         previous=self._lobby_name_sighting
         self._lobby_name_sighting=(key,captured_at)
         if previous and previous[0]==key and .3<=captured_at-previous[1]<=15:
             self._lobby_name_sighting=None
+            if config['lock_profile_id']:
+                remember_profile_identity(self._store,name)
+                self._runtime.pop('profile_change',None)
+                self._diagnostics.add('profile_locked',phase='lobby')
+                return True
             self._runtime['profile_change']={'current':current,'detected':name}
-            self._runtime.update(message='检测到新昵称 · 等待选择档案',error=False)
+            self._diagnostics.add('profile_changed',phase='lobby')
+            self._runtime.update(message='昵称待确认 · 正在继续记录当前档案',error=False)
             self._profile_tip('游戏昵称有变化','请返回 DiveTrail，选择切换或合并档案。',game)
         return False
 
-    def resolve_profile_change(self, action):
-        if action not in ('new','merge'):
+    def recheck_profile_change(self):
+        with self._store.lock:
+            change=self._runtime.get('profile_change')
+            if not change:raise ValueError('没有待确认的昵称变更')
+            change.update(rechecking=True,recheck_message='请切回 Apex 大厅，正在重新截图核对昵称。')
+            self._profile_recheck_until=time.monotonic()+45
+            self._lobby_name_sighting=None
+            self._ignored_lobby_identity=None
+            self._last_queued_lobby=None
+            return self.state()
+
+    def _recheck_paused_profile(self):
+        from matchlog.windows_capture import capture_frame, foreground_game
+        game=foreground_game()
+        if not game:return
+        image,captured=capture_frame()
+        if game==captured and self._ocr.screen_hint(image,allow_fallback=False)=='lobby':
+            self._check_lobby_profile(image,time.time(),game)
+
+    def resolve_profile_change(self, action, preferred_name='detected'):
+        if action not in ('new','merge','keep'):
             raise ValueError('请选择新档案或合并历史战绩')
-        from matchlog.profile_rename import rename_profile
+        if preferred_name not in ('current','detected'):
+            raise ValueError('请选择档案使用的昵称')
+        from matchlog.profile_rename import rename_profile,remember_profile_identity
         with self._processing,self._store.lock:
             change=self._runtime.get('profile_change')
             if not change:
                 raise ValueError('没有待确认的昵称变更')
-            rename_profile(self._store,change['detected'],merge=action=='merge',expected_name=change['current'])
+            if nickname(self._store.settings()['self_name'])!=nickname(change['current']):
+                raise ValueError('当前档案已变化，请重新确认')
+            if action=='keep':
+                self._ignored_lobby_identity=(nickname(change['detected']),time.monotonic()+600)
+            elif action=='merge' and preferred_name=='current':
+                from matchlog.migrations import backup_database
+                backup_database(self._store,'before-profile-alias')
+                remember_profile_identity(self._store,change['detected'])
+            else:
+                rename_profile(self._store,change['detected'],merge=action=='merge',expected_name=change['current'])
             self._runtime.pop('profile_change',None)
             self._lobby_name_sighting=None
             self._last_queued_lobby=None
-            self._last_queued_hud=None
-            self._last_profile=None
-            self._last_capture_hint=None
-            self._queued_games.clear()
             self._audit_queue=None
             self._startup_audit={'state':'queued','message':'等待核对过去24小时'}
-            self._candidate=None
-            self._candidate_count=0
-            self._round_complete=False
-            self._runtime.update(message='昵称已更新 · 等待 Apex 大厅',error=False)
+            if nickname(self._store.settings()['self_name'])!=nickname(change['current']):
+                self._last_queued_hud=None
+                self._last_profile=None
+                self._last_capture_hint=None
+                self._queued_games.clear()
+                self._candidate=None
+                self._candidate_count=0
+                self._round_complete=False
+            self._diagnostics.add('profile_resolved',phase='lobby')
+            self._runtime.update(message='档案已确认 · 继续记录',error=False)
             return self.state()
 
     def _note_capture(self, round_id, evidence):
@@ -491,8 +542,8 @@ class Api:
             if start:
                 try:opened=aware_time(start).astimezone(timezone(timedelta(hours=8))).strftime('%H:%M:%S')
                 except (TypeError,ValueError,AttributeError):pass
-            evidence=f'HUD {hud}  ·  开局 {opened}  ·  {map_name or "地图待识别"}'
-        self._debugger.show(Notice(phase_label,software,'debug',8,evidence,lobby=phase=='lobby'),game or self._debug_game)
+            evidence=f'HUD {hud}  ·  开局 {opened}  ·  {map_label(map_name) or "地图待识别"}'
+        self._debugger.show(Notice(phase_label,software,'debug',8,evidence),game or self._debug_game)
 
     def acknowledge_whats_new(self,version):
         if version==self._release_version:
@@ -530,7 +581,19 @@ class Api:
         return self._settlement_sounds.play(config['settlement_tone'],round_id=round_id,event=event)
 
     def map_rotation(self):
-        return self._map_rotation.fetch()
+        result = {**self._map_rotation.fetch(), 'catalog': MAP_CATALOG}
+        with self._store.lock:
+            for record in self._store.all():
+                if record.get('map_name') or not record.get('round_id'):
+                    continue
+                at = record.get('round_started_at') or record.get('time')
+                if not at:
+                    continue
+                from matchlog.rp_progress import stamp
+                name = self._map_rotation.map_at(record.get('mode'), stamp(at))
+                if name:
+                    self._store.fill_round_map(record['round_id'], name)
+        return result
 
     def open_map_source(self):
         if self._desktop:
@@ -551,8 +614,24 @@ class Api:
         import webbrowser
         return {'ok':webbrowser.open(url)}
 
-    def check_release_update(self):
-        return self._updates.check() if self._desktop else {'status':'unavailable'}
+    def check_release_update(self,force=False):
+        return self._updates.check(self._update_edition(),force=force is True) if self._desktop else {'status':'unavailable'}
+
+    def start_release_update(self, version):
+        if not self._desktop or not self._window:
+            return {'ok':False,'message':'请在尾迹窗口中发起更新。'}
+        return self._desktop_updates.start(self._update_edition(),version)
+
+    def release_update_status(self):
+        return self._desktop_updates.status()
+
+    def _update_edition(self):
+        if self._portable:return 'portable'
+        if self._installed:return 'installed'
+        return 'source'
+
+    def _close_for_update(self):
+        self._window.destroy()
 
     def state(self):
         with self._store.lock:
@@ -585,7 +664,7 @@ class Api:
         return work
 
     def _runtime_snapshot(self):
-        runtime=dict(self._runtime)
+        runtime={**self._runtime,'window_maximized':getattr(self,'_maximized',False)}
         if (work:=self._visible_recognition()) is None:
             runtime.pop('recognition',None)
         else:
@@ -600,45 +679,55 @@ class Api:
         def ongoing(m):
             return (m.get('record_source')=='opening' and m['round_id']==active_round.get('id')
                     and active_round.get('phase') in ('intro','hud') and time.time()-m['created']<3600)
-        progress=self._store.rank_progress(matches)
         from matchlog.rp_reconcile import apply_review
         from matchlog.player_stats import player_hero_stats
-        from matchlog.hud_score import hud_score_evidence
+        from matchlog.hud_score import hud_match_evidence
+        finished_records=[m for m in matches if not ongoing(m)]
+        hud_scores,hud_participation=hud_match_evidence(self._store,finished_records,config)
+        progress=self._store.rank_progress(finished_records,hud_scores=hud_scores)
         matches=[apply_review(m,progress['review'].get(m['id'])) for m in matches]
-        hud_scores=hud_score_evidence(self._store,matches,config)
         # Return no local filesystem paths to the renderer. Evidence is loaded on demand.
         public=[]
+        from matchlog.display_values import display_match
         from matchlog.completeness import record_status
         for m in matches:
             stamp=m.get('rank_captured_at') or m.get('time')
-            row={**m,'mode':m.get('mode','unknown'),'mode_source':m.get('mode_source','default'),
+            row={**m,'map_name':map_label(m.get('map_name')),'mode':m.get('mode','unknown'),'mode_source':m.get('mode_source','default'),
                  'evidence':[item for item,path in self._evidence_media(m) if path],
                  'cache':{'historical':self._cached(stamp),'captured_at':stamp}}
-            row['status']=record_status(m,config['self_name'])
             if m['id'] in hud_scores:row['hud_rp_evidence']=hud_scores[m['id']]
+            row['status']=record_status(row,config['self_name'])
             if ongoing(m):
                 row['status']={'code':'ongoing','complete':False,'label':'进行中','missing':[]}
             if m.get('audit'):row['audit']={**m['audit'],'missing':row['status']['missing']}
-            public.append(row)
+            public.append(display_match(row,config['self_name'],hud_participation.get(m['id'])))
         lobby=self._store.latest_lobby_rank()
         if lobby:lobby={**{k:v for k,v in lobby.items() if k not in ('tokens','size')},'cache':{'historical':self._cached(lobby['captured_at']),'captured_at':lobby['captured_at']}}
         if progress['current']:
             progress['current']['cache']={'historical':self._cached(progress['current']['at']),'captured_at':datetime.fromtimestamp(progress['current']['at'],timezone(timedelta(hours=8))).isoformat()}
-        profile=self._store.latest_profile()
+        climb,peaks=self._store.season_rank_overview(progress,[m for m in all_records if not ongoing(m)])
+        profile_choices=self._store.profile_snapshot_choices()
+        from matchlog.rank_badges import season_peak_entries
+        ranked_profiles={row['selected_season']:row for row in profile_choices
+                         if row.get('selected_season') and row['profile_mode']=='ranked'}
+        profile_peaks={season:season_peak_entries(ranked_profiles.get(season,{}).get('peak_badges') or [],peaks.get(season,{}))
+                       for season in peaks.keys()|ranked_profiles.keys()}
+        profile=profile_choices[0] if profile_choices else None
         from matchlog.windows_startup import status
         startup=status(ROOT) if self._desktop and not self._portable else {'enabled':False,'supported':False}
         audit=dict(self._startup_audit)
         if audit.get('state')=='done':audit['issues']=[{'id':m['id'],'missing':m['audit']['missing']} for m in public if m.get('audit',{}).get('missing') and 0<=time.time()-m['created']<=86400]
-        finished=[m for m in matches if not ongoing(m)]
+        finished=[m for m in public if m['status']['code']!='ongoing']
         return {'config':config,'matches':public,'teammates':teammate_stats(finished,config),
                 'player_hero_stats':player_hero_stats(finished,config),'profile_isolation':self._store.profile_isolation(),
+                'profile_snapshots':profile_choices,'profile_rank_peaks':profile_peaks,
                 'paths':{name:str(path) for name,path in self._file_folders().items()},
                 'running':self._running,'runtime':self._runtime_snapshot(),'hud':self._store.hud,'whats_new':self._whats_new(),
                 'can_undo_merge':bool(self._store.db.execute("SELECT 1 FROM recorder_flags WHERE name='manual_merge_undo'").fetchone()),
                 'lobby_rank':lobby,
                 'calendar':self._calendar.status(),'startup':startup,
                 'capture_inbox':self._journal.public(),'lobby_samples':self._journal.lobby_samples(),
-                'rank_progress':progress,'climb_points':self._store.season_climb(progress,[m for m in all_records if not ongoing(m)]),'profile':profile,'record_audit':audit,
+                'rank_progress':progress,'climb_points':climb,'profile':profile,'record_audit':audit,
                 'hud_backups':self._public_hud_backups()}
 
     def _public_hud_backups(self):
@@ -692,6 +781,7 @@ class Api:
                     self._calendar=SeasonCalendar(self._store.root)
                     self._calendar_checked=0
             self._store.repair_heroes()
+        self._refresh_frame_theme(self._store.settings()['theme'])
         return {'ok':True,**result,'state':self.state()}
 
     def prepare_reset(self):
@@ -748,9 +838,18 @@ class Api:
         else:raise ValueError('窗口操作不正确')
         return {'ok':True}
 
-    def window_sidebar_minimum(self, viewport_height, pixel_ratio):
-        from matchlog.window_frame import set_sidebar_minimum
-        return {'ok':bool(self._window and set_sidebar_minimum(self._window,viewport_height,pixel_ratio))}
+    def window_apply_minimum(self):
+        from matchlog.window_frame import set_window_minimum
+        return {'ok':bool(self._window and set_window_minimum(self._window))}
+
+    def window_begin_resize(self, edge):
+        from matchlog.window_frame import begin_window_resize
+        return bool(self._window and begin_window_resize(self._window,edge))
+
+    def _refresh_frame_theme(self, theme):
+        if self._window:
+            from matchlog.window_frame import set_window_frame_theme
+            set_window_frame_theme(self._window,theme)
 
     def _sync_highlight(self,match):
         from matchlog.highlights import sync_highlight
@@ -770,6 +869,8 @@ class Api:
                 self._store.restore_settings(previous)
                 raise
         config=self._store.settings()
+        if config['theme']!=previous['theme']:
+            self._refresh_frame_theme(config['theme'])
         from matchlog.config import RETENTION_LIMITS
         if any(config[key]!=previous[key] for key in (*RETENTION_LIMITS,'auto_cleanup')):
             self._last_cleanup=-float('inf')
@@ -781,6 +882,9 @@ class Api:
             self._candidate_count=0
         if nickname(config['self_name'])!=nickname(previous['self_name']):
             self._runtime.pop('profile_change',None)
+            self._lobby_name_sighting=None
+            self._last_queued_lobby=None
+        if config['lock_profile_id']!=previous['lock_profile_id']:
             self._lobby_name_sighting=None
             self._last_queued_lobby=None
         if self._debugger:self._debugger.configure(config)
@@ -870,7 +974,13 @@ class Api:
         scope=self._store.settings()
         self._debug('正在识别局内保底','读取局内数字'+('和三人头像' if roster_frame else ''))
         result=result or self._ocr.read_hud(image)
-        result={**result,'players':self._ocr.read_squad(image,self_name=scope['self_name'],roster_frame=roster_frame),'round_id':round_id}
+        from matchlog.profile_rename import profile_identities, relabel_profile_result
+        with self._store.lock:
+            approved_names=profile_identities(self._store) if roster_frame else ()
+        players=self._ocr.read_squad(image,self_name=scope['self_name'],roster_frame=roster_frame,
+                                     approved_names=approved_names)
+        result={**result,'kind':'hud','players':players,'round_id':round_id}
+        result=relabel_profile_result(self._store,result)
         if repair:
             from matchlog.profile_rename import relabel_historical_result
             result=relabel_historical_result(self._store,{**result,'kind':'hud'},round_id,captured_at)
@@ -898,7 +1008,7 @@ class Api:
             if not (round_id:=self._journal.canonical_round(round_id)):return None
             key=self._journal.key_for_round(round_id)
             if key and result.get('game_key') not in (None,key):return None
-            result['game_key']=key
+            result['game_key']=key or result.get('game_key')
         elif repair:
             # A stale spectator/transition frame cannot create a new historical round.
             linked=self._store.db.execute('SELECT match_id FROM capture_rounds WHERE id=? AND discarded=0',(round_id,)).fetchone()
@@ -909,7 +1019,7 @@ class Api:
             round_id=self._journal.bind_game_key(round_id,result.get('game_key'),captured_at or time.time(),
                                                 observation=result)
             if not round_id:return None
-            result['game_key']=self._journal.key_for_round(round_id)
+            result['game_key']=self._journal.key_for_round(round_id) or result.get('game_key')
         result['round_id']=round_id
         current=self._store.settings()
         if any(scope[k]!=current[k] for k in ('season','split','self_name')):return None
@@ -1260,13 +1370,14 @@ class Api:
             return "'"+value if isinstance(value,str) and value.startswith(('=','+','-','@')) else value
         with open(path,'w',newline='',encoding='utf-8-sig') as f:
             writer=csv.writer(f)
-            writer.writerow(['时间','赛季','赛段','模式','地图','排名','本局RP','昵称','使用英雄','击杀','助攻','击倒','伤害','生存时间','救起','重生'])
+            writer.writerow(['时间','赛季','赛段','模式','地图','排名','本局RP','昵称','使用英雄','击杀','助攻','击倒','伤害','生存时间','救起','重生','参与','RP 来源'])
             for m in reversed(matches):
                 summary=m['summary'] or {}
                 for p in summary.get('players') or [{}]:
-                    writer.writerow([safe(v) for v in [m['time'],m['season'],m['split'],{'ranked':'排位','casual':'匹配','event':'活动'}.get(m.get('mode','ranked'),'待识别'),m.get('map_name'),summary.get('placement'),
-                        (m['rank'] or {}).get('delta'),display_name(p.get('name') or ''),p.get('hero'),p.get('kills'),p.get('assists'),p.get('knocks'),
-                        p.get('damage'),p.get('survival'),p.get('revives'),p.get('respawns')]])
+                    writer.writerow([safe(v) for v in [m['time'],m['season'],m['split'],{'ranked':'排位','casual':'匹配','event':'活动'}.get(m.get('mode'),'待识别'),map_label(m.get('map_name')),summary.get('placement'),
+                        m['display_rp'],display_name(p.get('name') or ''),p.get('hero'),p.get('kills'),p.get('assists'),p.get('knocks'),
+                        p.get('damage'),p.get('survival'),p.get('revives'),p.get('respawns'),p.get('participation'),
+                        m['display_rp_source']]])
         return {'ok':True,'count':len(matches)}
 
     def _process_file(self, path, manual=False, game=None, captured_at=None, round_id=None, job_id=None, recognized=None, fill_only=False):
@@ -1289,6 +1400,9 @@ class Api:
         if round_id and kind in ('summary','profile'):
             from matchlog.profile_rename import relabel_historical_result
             result=relabel_historical_result(self._store,result,round_id,captured_at)
+        if kind in ('summary','profile'):
+            from matchlog.profile_rename import relabel_profile_result
+            result=relabel_profile_result(self._store,result)
         diagnose('unknown' if kind in ('unknown','other') else 'recognized')
         provisional_round=round_id
         if job_id and kind in ('summary','rank'):
@@ -1313,6 +1427,11 @@ class Api:
             result=with_rank_placement(self._store,result,round_id)
         mode=result.get('mode') or ('ranked' if kind=='rank' else None)
         if mode and (not manual or game):self._store.detect_mode(mode,round_id,source='lobby' if kind=='lobby' else 'screen',timestamp=captured_at)
+        if round_id and not manual:
+            actual_map = result.get('map_name')
+            name = actual_map or self._map_rotation.map_at(self._store.current_mode(round_id), captured_at)
+            if name:
+                self._store.fill_round_map(round_id, name, 'screen' if actual_map else 'rotation')
         self._runtime['size']=result['size']
         if kind=='profile':
             if fill_only:return {'kind':kind,'saved':False,'ignored':True}
@@ -1348,7 +1467,8 @@ class Api:
                 roster=[token for token in result.get('tokens',[]) if .13<token.get('y',0)<.52
                         and token.get('x',1)<.42 and token.get('score',1)>=.88]
                 if own and any(nickname(token['text'])==own for token in roster):
-                    ident=self._store.open_round(round_id,result.get('entry_cost'),map_name=result.get('map_name'))
+                    ident=self._store.open_round(round_id,result.get('entry_cost'),map_name=result.get('map_name'),
+                                                 mode=result.get('mode'))
                     if ident:
                         self._note_capture(round_id,'start')
                         self._diagnostics.add('open_round',job=job_id,round_id=round_id,phase='intro')
@@ -1372,6 +1492,9 @@ class Api:
             if manual:
                 self._runtime.update(message='未找到结算或局内数据，请导入完整游戏截图',error=True)
             return {'kind':kind,'saved':False}
+        corroborated=bool(kind=='rank' and result.get('tally_pending') and job_id
+                          and self._journal.corroborated_rank(job_id,result))
+        if corroborated:result={**result,'tally_pending':False,'delta_source':'stable_frames'}
         clean={k:v for k,v in result.items() if k not in ('tokens','size')}
         sig=json.dumps(clean,sort_keys=True,ensure_ascii=False)
         if kind=='rank' and result.get('tally_pending'):
@@ -1381,7 +1504,7 @@ class Api:
             return {'kind':kind,'saved':False,'pending':True}
         if not manual and not fill_only and kind!='hud':
             if job_id:
-                stable=self._journal.observe(job_id,clean,sig)
+                stable=self._journal.observe(job_id,clean,sig) or corroborated
                 if not stable and kind=='summary' and result.get('game_key') and result.get('tokens'):
                     from matchlog.completeness import summary_complete
                     stable=summary_complete(result,current['self_name'])
@@ -1435,15 +1558,21 @@ class Api:
             if new_archive and not self._store.db.execute('SELECT 1 FROM evidence WHERE path=? LIMIT 1',(str(saved),)).fetchone():
                 saved.unlink(missing_ok=True)
         if match_id:
+            if round_id and not manual:
+                name = result.get('map_name') or self._map_rotation.map_at(self._store.current_mode(round_id), captured_at)
+                if name:
+                    self._store.fill_round_map(round_id, name, 'screen' if result.get('map_name') else 'rotation')
             if kind=='summary' and not manual:
                 from matchlog.match_audit import merge_repeated_snapshot
                 if merge_repeated_snapshot(self._store,match_id):diagnose('duplicate')
             if kind=='rank' and not manual:
-                from matchlog.match_audit import merge_repeated_rank_page
+                from matchlog.match_audit import merge_repeated_rank_page,recover_preceding_rank
                 unified=merge_repeated_rank_page(self._store,match_id)
                 if unified!=match_id:
                     match_id=unified
                     diagnose('duplicate')
+                recovered=recover_preceding_rank(self._store,match_id)
+                if recovered:self._sync_highlight(recovered)
             if round_id and round_id not in self._settlement_verify_until:
                 self._settlement_verify_until[round_id]=time.monotonic()+12
                 if len(self._settlement_verify_until)>32:self._settlement_verify_until.pop(next(iter(self._settlement_verify_until)))
@@ -1549,9 +1678,13 @@ class Api:
             if not saved:
                 self._diagnostics.add('identity_unconfirmed',**diagnostic)
                 self._job_reasons[job['id']]='identity_unconfirmed'
-            if saved and len(saved.get('players',[]))==3 and all(p.get('hero') for p in saved['players']):
-                sample=self._hud_sampling.get(job['round_id'])
-                if sample:sample['confirmed']=True
+            sample=self._hud_sampling.get(job['round_id'])
+            if sample and payload.get('_hud_roster',True):
+                players=saved.get('players',[]) if saved else []
+                if len(players)!=3 or any(not (p.get('hero_candidate') or p.get('hero')) for p in players):
+                    sample['retry_roster']=True
+                if len(players)==3 and all(p.get('hero') for p in players):
+                    sample['confirmed']=True
             if saved and saved.get('round_id')!=job['round_id']:
                 with self._store.lock,self._store.db:
                     self._store.db.execute('UPDATE capture_jobs SET round_id=? WHERE id=?',(saved['round_id'],job['id']))
@@ -1710,11 +1843,13 @@ class Api:
     def _read_hud_resume(self):
         candidate=self._hud_tail.claim_probe()
         if candidate is None:return False
-        if candidate.scope!=self._journal.scope() or self._runtime.get('profile_change'):return True
+        if candidate.scope!=self._journal.scope():return True
         try:
             owner=self._store.settings()['self_name']
             with candidate.canvas() as image:
                 roster=self._ocr.read_squad(image,self_name=owner,roster_frame=False)
+            from matchlog.profile_rename import relabel_profile_result
+            roster=relabel_profile_result(self._store,{'kind':'hud','players':roster})['players']
             if (candidate.scope==self._journal.scope()
                     and any(p.get('slot')==2 and nickname(p['name'])==nickname(owner) for p in roster)
                     and self._hud_tail.resume(candidate)):
@@ -1728,7 +1863,7 @@ class Api:
         if not candidates:return False
         try:
             for candidate in candidates:
-                if candidate.scope!=self._journal.scope() or self._runtime.get('profile_change'):break
+                if candidate.scope!=self._journal.scope():break
                 try:
                     self._hud_tail_reads+=1
                     with candidate.canvas() as image:
@@ -1840,10 +1975,21 @@ class Api:
 
     def _worker(self):
         from matchlog.windows_capture import (capture_frame,capture_scout,capture_lobby_probe,capture_backup_regions,
-                                              capture_hud_candidate,capture_selection_probe,foreground_game)
+                                              capture_hud_candidate,capture_selection_probe,foreground_game,profile_selector_signature)
         from matchlog.capture_sampling import (HUD_INTERVALS,NAVIGATION_INTERVALS,SETTLEMENT_INTERVALS,
                                                due,record_sample,settlement_page)
+        observed_profile_label=saved_profile_label=None
         while not self._stop.wait(.2):
+            change=self._runtime.get('profile_change')
+            if change and change.get('rechecking') and time.monotonic()>=getattr(self,'_profile_recheck_until',float('inf')):
+                change.update(rechecking=False,recheck_message='未取得可靠的大厅昵称，请重试或手动选择。')
+            if change and change.get('rechecking') and not self._running:
+                try:
+                    self._recheck_paused_profile()
+                except Exception:
+                    logging.debug('Could not recheck lobby identity',exc_info=True)
+                self._stop.wait(1)
+                continue
             if not self._running and not self._requested.is_set() and self._profile_scan is None:
                 continue
             if not nickname(self._store.settings()['self_name']):
@@ -1857,7 +2003,6 @@ class Api:
             self._sync_calendar()
             current_game=foreground_game()
             manual=self._take_manual_capture(current_game)
-            if self._runtime.get('profile_change'):manual=False
             if not current_game:
                 self._diagnostics.add('no_game',every=60)
                 self._runtime.update(in_match=False,game_phase='no_game',capture_round_id=None)
@@ -1905,9 +2050,6 @@ class Api:
                 previous_hint=self._last_capture_hint
                 self._last_capture_hint=hint
                 self._last_capture_seen=now
-                if self._runtime.get('profile_change') and hint!='lobby':
-                    self._requested.wait(1.8)
-                    continue
                 self._diagnostics.add('seen',phase=hint,every=None if hint!=previous_hint else 60)
                 low_impact=cfg['low_impact']
                 self._runtime.update(in_match=hint not in ('lobby','settlement','postmatch','profile'),
@@ -1918,7 +2060,7 @@ class Api:
                 self._runtime['location']=locations.get(hint,mode_name if hint in ('hud','settlement','intro','legend_select','loading') else '待识别')
                 at=time.time()
                 journal_hint=hint
-                if hint in ('legend_select','loading','spectator'):
+                if hint in ('legend_select','loading','spectator','inventory'):
                     journal_hint='other'
                 elif hint=='postmatch':
                     journal_hint='settlement' if auto_switch else 'other'
@@ -1964,6 +2106,8 @@ class Api:
                     self._debug('结算' if hint=='settlement' else '赛后界面',game=game)
                 elif hint=='spectator':
                     self._debug('观战',game=game)
+                elif hint=='inventory':
+                    self._debug('对局进行中',game=game)
                 elif hint=='hud':
                     sample=self._hud_sampling.setdefault(round_id,{'confirmed':False,'rosters':0})
                     if len(self._hud_sampling)>32:self._hud_sampling.pop(next(iter(self._hud_sampling)))
@@ -1980,15 +2124,21 @@ class Api:
                             if sample.get('count',0)<2 or sample.get('key')!=candidate.fingerprint:
                                 kind='hud'
                                 hud_key=candidate.fingerprint
-                                roster_frame=not sample['confirmed'] and sample['rosters']<2
+                                roster_limit=3 if sample.get('retry_roster') else 2
+                                roster_frame=not sample['confirmed'] and sample['rosters']<roster_limit
                         self._debug('对局进行中',game=game)
                 elif hint=='lobby':
                     interval=2 if self._lobby_name_sighting else 10 if self._runtime.get('profile_change') else 120
                     if previous_hint!='lobby' or self._last_queued_lobby is None or now-self._last_queued_lobby>=interval:kind='lobby'
                     self._debug('大厅',game=game)
                 elif hint=='profile':
-                    if previous_hint!='profile' or self._last_profile is None or now-self._last_profile>=120:
-                        kind='profile';self._last_profile=now
+                    label=profile_selector_signature(game)
+                    def similar(a,b):return a is not None and sum(x!=y for x,y in zip(a,b))<=10
+                    switched=(similar(observed_profile_label,label) and not similar(saved_profile_label,label))
+                    if (previous_hint!='profile' or self._last_profile is None or now-self._last_profile>=120
+                            or switched and now-self._last_profile>=2):
+                        kind='profile';saved_profile_label=label;self._last_profile=now
+                    observed_profile_label=label
                     self._debug('资料页检测中',game=game)
                 elif hint=='other':
                     self._debug('画面待确认',game=game)
@@ -2012,8 +2162,7 @@ class Api:
                             continue
                     with self._store.lock:
                         current=self._store.settings()
-                        if (any(current[key]!=cfg[key] for key in ('self_name','season','split'))
-                                or self._runtime.get('profile_change') and kind!='lobby'):
+                        if any(current[key]!=cfg[key] for key in ('self_name','season','split')):
                             continue
                         client_px=(game['width'],game['height'])
                         if kind=='hud':
@@ -2066,7 +2215,7 @@ class Api:
         self._icons=getattr(self,'_icons',[])+set_window_icon(self._title,ROOT/'ui/assets/brand/divetrail.ico')
         if not getattr(self,'_frame',None):
             from matchlog.window_frame import install_frame
-            self._frame=install_frame(self._title)
+            self._frame=install_frame(self._window)
 
     def _start(self):
         from matchlog.windows_capture import hotkey_loop
@@ -2095,14 +2244,19 @@ class Api:
 
     def _maintain_existing_records(self):
         """Do historical maintenance once per profile and maintenance revision."""
-        key=f'archive_maintenance:0.15.0:{self._journal.scope()}'
-        if getattr(self,'_archive_maintenance_key',None)==key:return
+        from matchlog.heroes import REFERENCE_REVISION
+        scope=self._journal.scope()
+        key=f'archive_maintenance:{REFERENCE_REVISION}:{scope}'
         with self._store.lock:
-            if not self._store.db.execute('SELECT 1 FROM recorder_flags WHERE name=?',(key,)).fetchone():
-                self._store.repair_heroes()
-                for match in self._store.all():self._sync_highlight(match)
-                with self._store.db:
-                    self._store.db.execute('INSERT OR REPLACE INTO recorder_flags VALUES (?,?)',(key,int(time.time())))
+            if (getattr(self,'_archive_maintenance_key',None)==key
+                    or self._store.db.execute('SELECT 1 FROM recorder_flags WHERE name=?',(key,)).fetchone()):
+                self._archive_maintenance_key=key
+                return
+        if self._store.repair_heroes(review_samples=True,expected_scope=scope) is None:return
+        with self._store.lock,self._store.db:
+            if self._journal.scope()!=scope:return
+            for match in self._store.all():self._sync_highlight(match)
+            self._store.db.execute('INSERT OR REPLACE INTO recorder_flags VALUES (?,?)',(key,int(time.time())))
             self._archive_maintenance_key=key
 
     def _report_hotkey(self, message):
@@ -2126,7 +2280,7 @@ def main(instance_name=None):
     import sys
     from matchlog.windows_startup import (acquire_instance,clear_window_taskbar,release_instance,
                                           set_app_identity,set_window_taskbar)
-    from matchlog.window_frame import MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH
+    from matchlog.window_frame import FRAME_SURFACES, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH
     portable='--portable' in sys.argv
     installed='--installed' in sys.argv and not portable
     data=ROOT/'portable-data' if portable else None
@@ -2157,6 +2311,7 @@ def main(instance_name=None):
     k.SetPriorityClass.argtypes=[C.c_void_p,C.c_uint]
     k.SetPriorityClass(k.GetCurrentProcess(),0x4000)
     api=Api(data) if data is not None else Api()
+    api._installed=installed
     if portable:
         api._portable=True
         api._title=title
@@ -2171,7 +2326,8 @@ def main(instance_name=None):
     logging.info('Desktop started; compact layout and configurable settlement sounds')
     api._window=webview.create_window(api._title,str(ROOT/'ui'/'index.html'),js_api=api,
                 width=1120,height=740,min_size=(MIN_WINDOW_WIDTH,MIN_WINDOW_HEIGHT),resizable=True,minimized=startup,
-                background_color='#0c1117',frameless=True,easy_drag=False,shadow=True)
+                background_color=FRAME_SURFACES.get(api._store.settings()['theme'],FRAME_SURFACES['dark']),
+                frameless=True,easy_drag=False,shadow=False)
     api._window.events.closed+=api._shutdown
     def configure_desktop():
         set_window_taskbar(api._window.native.Handle.ToInt64(),ROOT,portable,api._title,

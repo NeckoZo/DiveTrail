@@ -1,0 +1,1311 @@
+{
+  "source": "user-provided Apex UI reference",
+  "labels": {
+    "loba": "罗芭",
+    "pathfinder": "探路者",
+    "vantage": "万蒂奇",
+    "fuse": "暴雷",
+    "crypto": "密客",
+    "bloodhound": "寻血猎犬",
+    "caustic": "侵蚀"
+  },
+  "note": "User supplied HUD crops. Alter/Catalyst labels confirmed by user; remaining labels visually checked. No automatic self-labelling.",
+  "variants": [
+    {
+      "file": "crypto/sample-71e5f1d0-0.png",
+      "hero": "crypto",
+      "label": "密客",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        38,
+        27,
+        98,
+        78
+      ],
+      "slot": 0
+    },
+    {
+      "file": "bangalore/sample-71e5f1d0-1.png",
+      "hero": "bangalore",
+      "label": "班加罗尔",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        39,
+        87,
+        102,
+        136
+      ],
+      "slot": 1
+    },
+    {
+      "file": "revenant/sample-71e5f1d0-2.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        56,
+        184,
+        138,
+        255
+      ],
+      "slot": 2
+    },
+    {
+      "file": "alter/sample-038ee039-0.png",
+      "hero": "alter",
+      "label": "变幻",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        53,
+        30,
+        111,
+        79
+      ],
+      "slot": 0
+    },
+    {
+      "file": "fuse/sample-038ee039-1.png",
+      "hero": "fuse",
+      "label": "暴雷",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        55,
+        82,
+        111,
+        128
+      ],
+      "slot": 1
+    },
+    {
+      "file": "crypto/sample-038ee039-2.png",
+      "hero": "crypto",
+      "label": "密客",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        61,
+        162,
+        139,
+        214
+      ],
+      "slot": 2
+    },
+    {
+      "file": "wraith/sample-3cffa319-0.png",
+      "hero": "wraith",
+      "label": "恶灵",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        42,
+        38,
+        105,
+        91
+      ],
+      "slot": 0
+    },
+    {
+      "file": "pathfinder/sample-3cffa319-1.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        42,
+        98,
+        105,
+        146
+      ],
+      "slot": 1
+    },
+    {
+      "file": "revenant/sample-3cffa319-2.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        60,
+        196,
+        143,
+        268
+      ],
+      "slot": 2
+    },
+    {
+      "file": "crypto/sample-c45412b0-0.png",
+      "hero": "crypto",
+      "label": "密客",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        46,
+        28,
+        110,
+        78
+      ],
+      "slot": 0,
+      "exclude": "This HUD image contains a drone/device icon, not a character face."
+    },
+    {
+      "file": "bangalore/sample-c45412b0-1.png",
+      "hero": "bangalore",
+      "label": "班加罗尔",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        41,
+        87,
+        107,
+        138
+      ],
+      "slot": 1
+    },
+    {
+      "file": "revenant/sample-c45412b0-2.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        55,
+        190,
+        141,
+        264
+      ],
+      "slot": 2
+    },
+    {
+      "file": "lifeline/sample-a1af388a-0.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        56,
+        47,
+        110,
+        91
+      ],
+      "slot": 0
+    },
+    {
+      "file": "seer/sample-a1af388a-1.png",
+      "hero": "seer",
+      "label": "希尔",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        55,
+        106,
+        112,
+        150
+      ],
+      "slot": 1
+    },
+    {
+      "file": "revenant/sample-a1af388a-2.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        64,
+        205,
+        143,
+        268
+      ],
+      "slot": 2
+    },
+    {
+      "file": "conduit/sample-0043b4db-0.png",
+      "hero": "conduit",
+      "label": "导管",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        91,
+        65,
+        165,
+        130
+      ],
+      "slot": 0
+    },
+    {
+      "file": "bangalore/sample-0043b4db-1.png",
+      "hero": "bangalore",
+      "label": "班加罗尔",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        91,
+        149,
+        169,
+        216
+      ],
+      "slot": 1
+    },
+    {
+      "file": "axle/sample-0043b4db-2.png",
+      "hero": "axle",
+      "label": "Axle",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        115,
+        293,
+        220,
+        394
+      ],
+      "slot": 2
+    },
+    {
+      "file": "valkyrie/sample-0c44700a-0.png",
+      "hero": "valkyrie",
+      "label": "瓦尔基里",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        69,
+        57,
+        151,
+        123
+      ],
+      "slot": 0
+    },
+    {
+      "file": "ash/sample-0c44700a-1.png",
+      "hero": "ash",
+      "label": "艾许",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        69,
+        145,
+        152,
+        213
+      ],
+      "slot": 1
+    },
+    {
+      "file": "newcastle/sample-0c44700a-2.png",
+      "hero": "newcastle",
+      "label": "纽卡斯尔",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        97,
+        286,
+        212,
+        404
+      ],
+      "slot": 2
+    },
+    {
+      "file": "wattson/sample-d338f094-0.png",
+      "hero": "wattson",
+      "label": "沃特森",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        89,
+        64,
+        168,
+        131
+      ],
+      "slot": 0
+    },
+    {
+      "file": "bloodhound/sample-d338f094-1.png",
+      "hero": "bloodhound",
+      "label": "寻血猎犬",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        87,
+        150,
+        170,
+        223
+      ],
+      "slot": 1
+    },
+    {
+      "file": "pathfinder/sample-d338f094-2.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        123,
+        291,
+        233,
+        391
+      ],
+      "slot": 2
+    },
+    {
+      "file": "ash/sample-de20df1e-0.png",
+      "hero": "ash",
+      "label": "艾许",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        52,
+        5,
+        129,
+        69
+      ],
+      "slot": 0
+    },
+    {
+      "file": "bangalore/sample-de20df1e-1.png",
+      "hero": "bangalore",
+      "label": "班加罗尔",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        48,
+        91,
+        132,
+        157
+      ],
+      "slot": 1
+    },
+    {
+      "file": "octane/sample-de20df1e-2.png",
+      "hero": "octane",
+      "label": "动力小子",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        66,
+        237,
+        184,
+        337
+      ],
+      "slot": 2
+    },
+    {
+      "file": "catalyst/sample-545f026c-0.png",
+      "hero": "catalyst",
+      "label": "催化剂",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        86,
+        49,
+        164,
+        106
+      ],
+      "slot": 0
+    },
+    {
+      "file": "caustic/sample-545f026c-1.png",
+      "hero": "caustic",
+      "label": "侵蚀",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        87,
+        152,
+        166,
+        207
+      ],
+      "slot": 1
+    },
+    {
+      "file": "wattson/sample-545f026c-2.png",
+      "hero": "wattson",
+      "label": "沃特森",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        110,
+        281,
+        226,
+        365
+      ],
+      "slot": 2
+    },
+    {
+      "file": "octane/sample-1ca34399-0.png",
+      "hero": "octane",
+      "label": "动力小子",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        41,
+        18,
+        99,
+        66
+      ],
+      "slot": 0
+    },
+    {
+      "file": "mirage/sample-1ca34399-1.png",
+      "hero": "mirage",
+      "label": "幻象",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        42,
+        80,
+        105,
+        128
+      ],
+      "slot": 1
+    },
+    {
+      "file": "wraith/sample-1ca34399-2.png",
+      "hero": "wraith",
+      "label": "恶灵",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        51,
+        176,
+        137,
+        248
+      ],
+      "slot": 2
+    },
+    {
+      "file": "bangalore/roster.png",
+      "hero": "bangalore",
+      "label": "班加罗尔",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        290,
+        131,
+        384,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "ash/roster.png",
+      "hero": "ash",
+      "label": "艾许",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        406,
+        131,
+        500,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "fuse/roster.png",
+      "hero": "fuse",
+      "label": "暴雷",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        523,
+        131,
+        617,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "mad-maggie/roster.png",
+      "hero": "mad-maggie",
+      "label": "疯玛吉",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        640,
+        131,
+        734,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "ballistic/roster.png",
+      "hero": "ballistic",
+      "label": "弹道",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        755,
+        131,
+        849,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "pathfinder/roster.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        898,
+        131,
+        992,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "wraith/roster.png",
+      "hero": "wraith",
+      "label": "恶灵",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1015,
+        131,
+        1109,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "octane/roster.png",
+      "hero": "octane",
+      "label": "动力小子",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1131,
+        131,
+        1225,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "horizon/roster.png",
+      "hero": "horizon",
+      "label": "地平线",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1246,
+        131,
+        1340,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "revenant/roster.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1363,
+        131,
+        1457,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "alter/roster.png",
+      "hero": "alter",
+      "label": "变幻",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1479,
+        131,
+        1573,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "axle/roster.png",
+      "hero": "axle",
+      "label": "Axle",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1595,
+        131,
+        1689,
+        240
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "bloodhound/roster.png",
+      "hero": "bloodhound",
+      "label": "寻血猎犬",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        45,
+        319,
+        139,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "crypto/roster.png",
+      "hero": "crypto",
+      "label": "密客",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        163,
+        319,
+        257,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "valkyrie/roster.png",
+      "hero": "valkyrie",
+      "label": "瓦尔基里",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        280,
+        319,
+        374,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "seer/roster.png",
+      "hero": "seer",
+      "label": "希尔",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        395,
+        319,
+        489,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "vantage/roster.png",
+      "hero": "vantage",
+      "label": "万蒂奇",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        509,
+        319,
+        603,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "sparrow/roster.png",
+      "hero": "sparrow",
+      "label": "雀影",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        627,
+        319,
+        721,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "gibraltar/roster.png",
+      "hero": "gibraltar",
+      "label": "直布罗陀",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        772,
+        319,
+        866,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "lifeline/roster.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        887,
+        319,
+        981,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "mirage/roster.png",
+      "hero": "mirage",
+      "label": "幻象",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1004,
+        319,
+        1098,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "loba/roster.png",
+      "hero": "loba",
+      "label": "罗芭",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1120,
+        319,
+        1214,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "newcastle/roster.png",
+      "hero": "newcastle",
+      "label": "纽卡斯尔",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1237,
+        319,
+        1331,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "conduit/roster.png",
+      "hero": "conduit",
+      "label": "导管",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1353,
+        319,
+        1447,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "caustic/roster.png",
+      "hero": "caustic",
+      "label": "侵蚀",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1492,
+        319,
+        1586,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "wattson/roster.png",
+      "hero": "wattson",
+      "label": "沃特森",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1609,
+        319,
+        1703,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "rampart/roster.png",
+      "hero": "rampart",
+      "label": "兰伯特",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1725,
+        319,
+        1819,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "catalyst/roster.png",
+      "hero": "catalyst",
+      "label": "催化剂",
+      "source": "user-provided Apex UI reference",
+      "box": [
+        1840,
+        319,
+        1934,
+        428
+      ],
+      "slot": "selection"
+    },
+    {
+      "file": "pathfinder/confirmed-hud-01.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "pathfinder/confirmed-hud-02.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "lifeline/confirmed-hud-01.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "lifeline/confirmed-hud-02.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "lifeline/confirmed-hud-03.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "lifeline/confirmed-hud-04.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "lifeline/confirmed-hud-05.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "lifeline/confirmed-hud-06.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "lifeline/confirmed-hud-07.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "mad-maggie/confirmed-hud-01.png",
+      "hero": "mad-maggie",
+      "label": "疯玛吉",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "mad-maggie/confirmed-hud-02.png",
+      "hero": "mad-maggie",
+      "label": "疯玛吉",
+      "source": "Local Apex HUD face crop, manually confirmed in MatchLog"
+    },
+    {
+      "file": "revenant/confirmed-hud-teammate.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "slot": 1,
+      "source": "User-confirmed middle-slot Apex HUD face crop"
+    },
+    {
+      "file": "lifeline/hud-992cc265a9ee5667cbd8.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "992cc265a9ee5667cbd8"
+    },
+    {
+      "file": "lifeline/hud-8699e74c8965b4f8c534.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "8699e74c8965b4f8c534"
+    },
+    {
+      "file": "lifeline/hud-5a174504a5b7dcec5d22.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "5a174504a5b7dcec5d22"
+    },
+    {
+      "file": "lifeline/hud-c7d3e5ce11f555490b63.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "c7d3e5ce11f555490b63"
+    },
+    {
+      "file": "lifeline/hud-5e492be5f82442c92219.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "5e492be5f82442c92219"
+    },
+    {
+      "file": "lifeline/hud-f1c4e3019267f2cb1030.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "f1c4e3019267f2cb1030"
+    },
+    {
+      "file": "lifeline/hud-632516732031e795d2a1.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "632516732031e795d2a1"
+    },
+    {
+      "file": "revenant/hud-14065ffad6505bd229c6.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "14065ffad6505bd229c6"
+    },
+    {
+      "file": "revenant/hud-92517191015ea2dc3702.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "92517191015ea2dc3702"
+    },
+    {
+      "file": "revenant/hud-ea483cdecf619678da29.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "ea483cdecf619678da29"
+    },
+    {
+      "file": "revenant/hud-1a56cf920a453430cc68.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "1a56cf920a453430cc68"
+    },
+    {
+      "file": "revenant/hud-d54a52cf193a43537afa.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "d54a52cf193a43537afa"
+    },
+    {
+      "file": "revenant/hud-1eda081e5259cc13c6d1.png",
+      "hero": "revenant",
+      "label": "亡灵",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "1eda081e5259cc13c6d1"
+    },
+    {
+      "file": "newcastle/hud-40f1cf4f4d932fad0229.png",
+      "hero": "newcastle",
+      "label": "纽卡斯尔",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "40f1cf4f4d932fad0229"
+    },
+    {
+      "file": "newcastle/hud-f5c4fb68336a336cf175.png",
+      "hero": "newcastle",
+      "label": "纽卡斯尔",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "f5c4fb68336a336cf175"
+    },
+    {
+      "file": "newcastle/hud-d9ff252a8ca2603c4dab.png",
+      "hero": "newcastle",
+      "label": "纽卡斯尔",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "d9ff252a8ca2603c4dab"
+    },
+    {
+      "file": "newcastle/hud-117686ac3bff3fb2f7f3.png",
+      "hero": "newcastle",
+      "label": "纽卡斯尔",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "117686ac3bff3fb2f7f3"
+    },
+    {
+      "file": "newcastle/hud-076a89eebec8f94b4707.png",
+      "hero": "newcastle",
+      "label": "纽卡斯尔",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "076a89eebec8f94b4707"
+    },
+    {
+      "file": "crypto/hud-065c156d998dd576308f.png",
+      "hero": "crypto",
+      "label": "密客",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "065c156d998dd576308f"
+    },
+    {
+      "file": "crypto/hud-066d7ffd941639973e76.png",
+      "hero": "crypto",
+      "label": "密客",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "066d7ffd941639973e76"
+    },
+    {
+      "file": "crypto/hud-b6fb483605ae78439e03.png",
+      "hero": "crypto",
+      "label": "密客",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "b6fb483605ae78439e03"
+    },
+    {
+      "file": "conduit/hud-a279a8ec8a4ed5148259.png",
+      "hero": "conduit",
+      "label": "导管",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "a279a8ec8a4ed5148259"
+    },
+    {
+      "file": "conduit/hud-2f0052b638aff9ec1947.png",
+      "hero": "conduit",
+      "label": "导管",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "2f0052b638aff9ec1947"
+    },
+    {
+      "file": "pathfinder/hud-6fcdb9a4198f01a7fee6.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "6fcdb9a4198f01a7fee6"
+    },
+    {
+      "file": "pathfinder/hud-920bc8272b3403222f9c.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "920bc8272b3403222f9c"
+    },
+    {
+      "file": "pathfinder/hud-76fa3f03f410378c8884.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "76fa3f03f410378c8884"
+    },
+    {
+      "file": "pathfinder/hud-923837e05d8dfbb7f92c.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "923837e05d8dfbb7f92c"
+    },
+    {
+      "file": "pathfinder/hud-ab05da8f9516244c528e.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "ab05da8f9516244c528e"
+    },
+    {
+      "file": "pathfinder/hud-1e37f56cd3325f43785f.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "1e37f56cd3325f43785f"
+    },
+    {
+      "file": "pathfinder/hud-2146b61fab5d17aa38d8.png",
+      "hero": "pathfinder",
+      "label": "探路者",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "2146b61fab5d17aa38d8"
+    },
+    {
+      "file": "mad-maggie/hud-109756ec4ac869b06baf.png",
+      "hero": "mad-maggie",
+      "label": "疯玛吉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "109756ec4ac869b06baf"
+    },
+    {
+      "file": "mad-maggie/hud-78d24199749af2e10692.png",
+      "hero": "mad-maggie",
+      "label": "疯玛吉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "78d24199749af2e10692"
+    },
+    {
+      "file": "mad-maggie/hud-0e8bfa93ad82539f9644.png",
+      "hero": "mad-maggie",
+      "label": "疯玛吉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "0e8bfa93ad82539f9644"
+    },
+    {
+      "file": "mad-maggie/hud-8b8f7916eed36b4427f1.png",
+      "hero": "mad-maggie",
+      "label": "疯玛吉",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "8b8f7916eed36b4427f1"
+    },
+    {
+      "file": "wraith/hud-e62b9123215dfd90faf4.png",
+      "hero": "wraith",
+      "label": "恶灵",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "e62b9123215dfd90faf4"
+    },
+    {
+      "file": "wraith/hud-a0fb66974d69e7d54647.png",
+      "hero": "wraith",
+      "label": "恶灵",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "a0fb66974d69e7d54647"
+    },
+    {
+      "file": "valkyrie/hud-7dc4ca8d13e3fb1ce053.png",
+      "hero": "valkyrie",
+      "label": "瓦尔基里",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "7dc4ca8d13e3fb1ce053"
+    },
+    {
+      "file": "valkyrie/hud-5f5e23d333921b4c1c51.png",
+      "hero": "valkyrie",
+      "label": "瓦尔基里",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "5f5e23d333921b4c1c51"
+    },
+    {
+      "file": "valkyrie/hud-371d6604b8c8112d1475.png",
+      "hero": "valkyrie",
+      "label": "瓦尔基里",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "371d6604b8c8112d1475"
+    },
+    {
+      "file": "axle/hud-9856286b59f28718a4ea.png",
+      "hero": "axle",
+      "label": "艾瑟儿",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "9856286b59f28718a4ea"
+    },
+    {
+      "file": "axle/hud-09fe9ac4e7360ccfcccc.png",
+      "hero": "axle",
+      "label": "艾瑟儿",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "09fe9ac4e7360ccfcccc"
+    },
+    {
+      "file": "rampart/hud-cad607c1dffee60188cd.png",
+      "hero": "rampart",
+      "label": "兰伯特",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "cad607c1dffee60188cd"
+    },
+    {
+      "file": "rampart/hud-404e08059e764ea0dcb2.png",
+      "hero": "rampart",
+      "label": "兰伯特",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "404e08059e764ea0dcb2"
+    },
+    {
+      "file": "octane/hud-394cbe6dc6c60d5df430.png",
+      "hero": "octane",
+      "label": "动力小子",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "394cbe6dc6c60d5df430"
+    },
+    {
+      "file": "gibraltar/hud-a50c37eb89e996329a45.png",
+      "hero": "gibraltar",
+      "label": "直布罗陀",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "sample": "a50c37eb89e996329a45"
+    },
+    {
+      "file": "sparrow/hud-43c1f5e5ff4ec6375da6.png",
+      "hero": "sparrow",
+      "label": "雀影",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "capture": "hud-frame-261117-235210",
+      "slot": 1
+    },
+    {
+      "file": "catalyst/hud-a8694c014ac14cf3e819.png",
+      "hero": "catalyst",
+      "label": "催化剂",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "capture": "hud-frame-261117-235702",
+      "slot": 1
+    },
+    {
+      "file": "wattson/hud-9a9eaad82c55742ce202.png",
+      "hero": "wattson",
+      "label": "沃特森",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "capture": "hud-frame-261118-000829",
+      "slot": 1
+    },
+    {
+      "file": "fuse/hud-dd8f07567f697e7cf125.png",
+      "hero": "fuse",
+      "label": "暴雷",
+      "source": "local HUD portrait, visually reviewed 2026-11-18",
+      "capture": "hud-frame-261118-002154",
+      "slot": 0
+    },
+    {
+      "file": "catalyst/reference-hud0-c1b76be309.png",
+      "hero": "catalyst",
+      "label": "催化剂",
+      "source": "Apex Legends game artwork, via Gamesource",
+      "url": "https://cdn.source.gs/apex-legends/img/legend-catalyst-fd84ed-334.webp",
+      "source_sha256": "c1b76be30977c3a7d7752f473cc7659a3daa2b36d8adcf6e39fac031900b6dde",
+      "slot": 0
+    },
+    {
+      "file": "octane/reference-hud1-ef3028cef0.png",
+      "hero": "octane",
+      "label": "动力小子",
+      "source": "Apex Legends game artwork, via Gamesource",
+      "url": "https://cdn.source.gs/apex-legends/img/legend-octane-c3553b-328.webp",
+      "source_sha256": "ef3028cef0f94b929c044a70907e1596d04ec3a1abb942d1c4f7046cf7486711",
+      "slot": 1
+    },
+    {
+      "file": "loba/hud-d91f6d16e12171addab7.png",
+      "hero": "loba",
+      "label": "罗芭",
+      "source": "Local HUD portrait, visually reviewed 2026-11-22",
+      "capture": "hud-frame-261122-010529",
+      "slot": 1
+    },
+    {
+      "file": "fuse/hud-1c165f93def7dc8e8ab9.png",
+      "hero": "fuse",
+      "label": "暴雷",
+      "source": "Local HUD portrait, visually reviewed 2026-11-22",
+      "capture": "hud-frame-261122-002720",
+      "slot": 1
+    },
+    {
+      "file": "mirage/hud-06c9de85361efafd83a1.png",
+      "hero": "mirage",
+      "label": "幻象",
+      "source": "Local HUD portrait, visually reviewed 2026-11-22",
+      "capture": "hud-frame-261121-234929",
+      "slot": 1
+    },
+    {
+      "file": "seer/hud-42f4e9b48e3a8d93d986.png",
+      "hero": "seer",
+      "label": "希尔",
+      "source": "Local HUD portrait, visually reviewed 2026-11-22",
+      "capture": "hud-frame-261121-231359",
+      "slot": 1
+    },
+    {
+      "file": "crypto/hud-aae896306c9e969d1080.png",
+      "hero": "crypto",
+      "label": "密客",
+      "source": "Local HUD portrait, visually reviewed 2026-11-22",
+      "capture": "hud-frame-261121-215906",
+      "slot": 0
+    },
+    {
+      "file": "lifeline/hud-519b9c269e0ff1a62d4d.png",
+      "hero": "lifeline",
+      "label": "命脉",
+      "source": "Local HUD portrait, visually reviewed 2026-11-22",
+      "capture": "hud-frame-261121-220532",
+      "slot": 2
+    },
+    {
+      "file": "ash/hud-a3a9b17b9ed236c4a7c5.png",
+      "hero": "ash",
+      "label": "艾许",
+      "source": "Local HUD portrait, visually reviewed 2026-11-22",
+      "capture": "hud-frame-261121-215218",
+      "slot": 2
+    },
+    {
+      "file": "mirage/hud-607351956739158183b8.png",
+      "hero": "mirage",
+      "label": "幻象",
+      "source": "Local HUD portrait, visually reviewed 2026-11-30",
+      "capture": "hud-frame-261130-000537",
+      "slot": 0
+    }
+  ]
+}

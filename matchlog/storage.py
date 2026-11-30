@@ -49,6 +49,15 @@ class Store:
                 self.db.execute(f'''CREATE TEMP TRIGGER dashboard_{table}_{operation}
                     AFTER {operation} ON main.{table} BEGIN
                     UPDATE dashboard_revision SET value=value+1; END''')
+        # A new score can affect the display without rewriting its match row.
+        self.db.execute("""CREATE TEMP TRIGGER dashboard_hud_score
+            AFTER INSERT ON main.hud_backups
+            WHEN json_extract(NEW.payload,'$.identity')='self'
+              AND (json_type(NEW.payload,'$.live_rp')='integer' OR json_type(NEW.payload,'$.participation')='integer')
+              AND EXISTS(SELECT 1 FROM main.capture_rounds
+                         WHERE id=json_extract(NEW.payload,'$.round_id')
+                           AND match_id IS NOT NULL AND discarded=0)
+            BEGIN UPDATE dashboard_revision SET value=value+1; END""")
         self.db.commit()
 
     def dashboard_revision(self):
@@ -108,7 +117,7 @@ class Store:
             if 'auto_switch' in patch:
                 config['auto_switch']=bool(patch['auto_switch'])
             for key in (
-                'auto_season','start_on_login','debug_mode','low_impact','reduce_motion','show_hero_board',
+                'auto_update','auto_season','start_on_login','debug_mode','low_impact','reduce_motion','show_hero_board','lock_profile_id',
                 'sound_end_enabled','sound_summary_enabled','sound_rank_enabled',
                 'notify_detect_enabled','notify_success_enabled','notify_pending_enabled',
             ):
@@ -188,8 +197,12 @@ class Store:
     def detect_mode(self,mode,round_id=None,source='screen',timestamp=None):
         if mode not in ('ranked','casual','event'):return
         with self.lock:
-            if round_id and not self.db.execute('SELECT 1 FROM capture_rounds WHERE id=? AND scope=?',
-                                                (round_id,self.journal.scope())).fetchone():return
+            if round_id:
+                record=self.db.execute('SELECT m.payload FROM capture_rounds r LEFT JOIN matches m ON m.id=r.match_id WHERE r.id=? AND r.scope=?',
+                                       (round_id,self.journal.scope())).fetchone()
+                if not record:return
+                match=json.loads(record[0]) if record[0] else None
+                if source!='lobby' and match and match.get('mode_source') in ('manual','user_confirmed'):return
             cfg=self.settings()
             at=time.time() if timestamp is None else timestamp
             if at>=cfg.get('detected_mode_at',0):
@@ -197,12 +210,27 @@ class Store:
                 self.db.execute('INSERT OR REPLACE INTO settings VALUES (1,?)',(json.dumps(cfg,ensure_ascii=False),))
             if round_id and source!='lobby':
                 self.db.execute('UPDATE capture_rounds SET mode=? WHERE id=?',(mode,round_id))
-                row=self.db.execute('SELECT match_id FROM capture_rounds WHERE id=?',(round_id,)).fetchone()
-                match=next((m for m in self.all() if row and m['id']==row[0]),None)
-                if match:match.update(mode=mode,mode_source=source);self._save(match,commit=False)
+                if match:
+                    match.update(mode=mode,mode_source=source)
+                    self._save(match,commit=False)
             self.db.commit()
 
-    def attach_heroes(self,match,samples=None,*,add_roster=False):
+    def fill_round_map(self, round_id, map_name, source='rotation'):
+        if not isinstance(map_name, str) or not 0 < len(map_name.strip()) <= 72:
+            return False
+        with self.lock:
+            row = self.db.execute('SELECT match_id FROM capture_rounds WHERE id=? AND scope=? AND discarded=0',
+                                  (round_id, self.journal.scope())).fetchone()
+            if not row or not row[0]:
+                return False
+            match = next((m for m in self.all() if m['id'] == row[0]), None)
+            if not match or match.get('map_name') or match.get('deleted_at'):
+                return False
+            match.update(map_name=map_name.strip(), map_source=source)
+            self._save(match)
+            return True
+
+    def attach_heroes(self,match,samples=None,*,add_roster=False,sample_candidates=None):
         from matchlog.heroes import HeroSamples
         changed=False;roster={};rid=match.get('round_id')
         if not rid:return False
@@ -237,7 +265,7 @@ class Store:
                              'hero_source':'hud_verified' if learned else 'hud_portrait'}
                 roster.setdefault(key,[]).append(observation)
                 slot=p.get('slot')
-                candidate=p.get('hero_candidate')
+                candidate=p.get('hero_candidate') or (sample_candidates or {}).get(sample)
                 hero=canonical_hero(candidate) if isinstance(candidate,str) else None
                 if owned_roster and type(slot) is int and 0<=slot<=2 and hero and path:
                     candidates.setdefault(key,[]).append((slot,hero,created,str(path).casefold()))
@@ -258,6 +286,20 @@ class Store:
                        and all(other[slot][0]==slots[slot][0] for slot in slots if slot!=target)}
                 if len(names)==1:
                     candidates.setdefault(names.pop(),[]).append((target,hero,created,path))
+            # Two full self HUDs can identify a single unreadable teammate by exclusion.
+            # Require the other two names in the same slots, including our own in slot 2.
+            inferred={}
+            for at,path,slots in slot_frames:
+                if slots[2][0]!=owner or owner not in settled_names:continue
+                missing=settled_names-{key for key,_ in slots.values()}
+                unmatched=[i for i in (0,1) if slots[i][0] not in settled_names]
+                if len(missing)!=1 or len(unmatched)!=1:continue
+                target=unmatched[0];name=next(iter(missing))
+                anchor=slots[1-target][0];hero=slots[target][1]
+                inferred.setdefault((name,target,anchor),[]).append((target,hero,at,path))
+            for (name,slot,anchor),rows in inferred.items():
+                if len({r[2] for r in rows})>=2 and len({r[3] for r in rows})>=2:
+                    candidates.setdefault(name,[]).extend(rows)
         for key,sightings in candidates.items():
             heroes={hero for _,hero,_,_ in sightings}
             if len(heroes)!=1:
@@ -265,7 +307,7 @@ class Store:
             for slot in range(3):
                 frames=[(at,path) for position,_,at,path in sightings if position==slot]
                 if len({at for at,_ in frames})>=2 and len({path for _,path in frames})>=2:
-                    roster[key].insert(0,{'hero':next(iter(heroes)),'hero_source':'hud_consensus'})
+                    roster.setdefault(key,[]).insert(0,{'hero':next(iter(heroes)),'hero_source':'hud_consensus'})
                     break
         if verified_rosters:
             summary=match.get('summary')
@@ -306,14 +348,18 @@ class Store:
         extend=match.get('record_source') in (None,'last_snapshot','verified_recovery')
         return self.attach_heroes(match,add_roster=extend)
 
-    def repair_heroes(self):
+    def repair_heroes(self,*,review_samples=False,expected_scope=None):
         from matchlog.heroes import HeroSamples
+        bank=HeroSamples(media_dir(self.root,'hero_samples'))
+        unreviewed=bank.entries() if review_samples else {}
+        sample_candidates=bank.recognize_unconfirmed(unreviewed,self.root) if unreviewed else None
         count=0
         with self.lock:
-            samples=HeroSamples(media_dir(self.root,'hero_samples')).entries()
+            if expected_scope is not None and self.journal.scope()!=expected_scope:return None
+            samples=bank.entries()
             for match in self.all():
                 if self.attach_heroes(match,samples,add_roster=match.get('record_source') in
-                                      ('last_snapshot','verified_recovery')):
+                                      ('last_snapshot','verified_recovery'),sample_candidates=sample_candidates):
                     self._save(match,commit=False);count+=1
             self.db.commit()
         return count
@@ -355,11 +401,16 @@ class Store:
             match=next((m for m in self.all() if m['id']==match_id),None)
             if match and ((not round_id and now-self.last_ingest>180) or match['season']!=config['season'] or match['split']!=config['split']):
                 match=None
+            if (match and kind=='rank' and match.get('mode_source') in ('manual','user_confirmed')
+                    and match.get('mode') in ('casual','event')):
+                if manual:
+                    raise ValueError('该记录已确认为非排位对局，请核对目标对局')
+                return None
             if not match:
                 match={'id':uuid.uuid4().hex[:12],'created':now,'time':datetime.fromtimestamp(now,timezone(timedelta(hours=8))).isoformat(),
                        'season':config['season'],'split':config['split'],'account':account,'summary':None,'rank':None,
                        'evidence':[],'corrected':False}
-                match.update(mode='ranked' if kind=='rank' else result.get('mode') or self.current_mode(round_id),mode_source='screen')
+                match.update(mode=result.get('mode') or ('ranked' if kind=='rank' else self.current_mode(round_id)),mode_source='screen')
                 if round_id:match['round_id']=round_id
                 if capture_round and capture_round[3]=='upload':match['record_origin']='upload'
             payload={k:v for k,v in result.items() if k not in ('tokens','size')}
@@ -440,7 +491,7 @@ class Store:
             match[kind]=payload
             if kind=='rank' and payload.get('placement') and match.get('summary') and match['summary'].get('placement') is None:
                 match['summary']['placement']=payload['placement']
-            if kind=='rank':match.update(mode='ranked',mode_source='rank_page')
+            if kind=='rank' and match.get('mode_source') not in ('manual','user_confirmed'):match.update(mode='ranked',mode_source='rank_page')
             if kind=='summary':match['record_source']='settlement'
             match[kind+'_captured_at']=datetime.fromtimestamp(now,timezone(timedelta(hours=8))).isoformat()
             if not match.get('settled_at') or (not match.get('time_corrected')
@@ -461,8 +512,10 @@ class Store:
             self.phase=kind
             return match['id']
 
-    def open_round(self,round_id,entry_cost=None,*,map_name=None):
-        """Create a shell only after the caller confirms the ranked intro and owner."""
+    def open_round(self,round_id,entry_cost=None,*,map_name=None,mode='ranked'):
+        """Create a shell after the caller confirms the intro and owner."""
+        if mode not in ('ranked','casual','event'):
+            mode = self.current_mode(round_id)
         with self.lock,self.db:
             row=self.db.execute('SELECT started,scope,phase,discarded,match_id FROM capture_rounds WHERE id=?',
                                 (round_id,)).fetchone()
@@ -478,7 +531,7 @@ class Store:
             else:
                 ident=uuid.uuid4().hex[:12]
                 match={'id':ident,'created':at,'time':stamp,'round_started_at':stamp,'round_id':round_id,
-                       'season':cfg['season'],'split':cfg['split'],'account':account,'mode':'ranked',
+                       'season':cfg['season'],'split':cfg['split'],'account':account,'mode':mode,
                        'mode_source':'screen','record_source':'opening','summary':None,'rank':None,
                        'evidence':[],'corrected':False}
             match['round_start_source']='intro'
@@ -486,7 +539,7 @@ class Store:
             if isinstance(map_name,str) and 0<len(map_name)<=40 and not match.get('map_name'):
                 match['map_name']=map_name
             self._save(match,commit=False)
-            self.db.execute("UPDATE capture_rounds SET match_id=?,mode='ranked' WHERE id=?",(ident,round_id))
+            self.db.execute('UPDATE capture_rounds SET match_id=?,mode=? WHERE id=?',(ident,mode,round_id))
             return ident
 
     def _fill_hud_start(self, match):
@@ -544,6 +597,11 @@ class Store:
             legacy_locks=match.get('corrected') and 'manual_fields' not in match
             locks=match.get('manual_fields',{})
             if not legacy_locks:match['manual_fields']=locks
+            if 'mode' in patch:
+                if patch['mode'] not in ('ranked','casual','event','unknown'):raise ValueError('对局模式无效')
+                if match.get('mode')!=patch['mode'] and match.get('map_source')=='rotation':
+                    match.pop('map_name',None);match.pop('map_source',None)
+                match.update(mode=patch['mode'],mode_source='manual')
             if 'time' in patch:
                 try:
                     at=datetime.fromisoformat(str(patch['time']))
@@ -590,6 +648,8 @@ class Store:
                                 raise ValueError('战绩数字超出范围')
                             player[key]=value
                     changed={key for key in updates if previous.get(key)!=player.get(key)}
+                    if 'participation' in updates:
+                        changed.add('participation')  # Explicit edit can clear a derived display value.
                     players_locks=locks.setdefault('players',{})
                     previous_locks=set(players_locks.pop(old_key,[]))
                     if changed or previous_locks:
@@ -600,7 +660,11 @@ class Store:
             if match.get('summary'):
                 from matchlog.recognition import summary_warnings
                 match['summary']['warnings']=summary_warnings(match['summary'])
-            self._save(match)
+            with self.db:
+                if 'mode' in patch and match.get('round_id'):
+                    self.db.execute('UPDATE capture_rounds SET mode=? WHERE (id=? OR match_id=?) AND scope=?',
+                                    (match['mode'],match['round_id'],match_id,self.journal.scope()))
+                self._save(match,commit=False)
             return match
 
     def create_manual(self, patch):
@@ -657,7 +721,7 @@ class Store:
             cfg=self.settings();ident=uuid.uuid4().hex[:12]
             if payload.get('round_id') and not self.db.execute('SELECT 1 FROM capture_rounds WHERE id=? AND scope=?',
                        (payload['round_id'],self.journal.scope())).fetchone():return None
-            snapshot={k:payload.get(k) for k in ('kills','assists','participation','damage','live_rp')}
+            snapshot={k:payload.get(k) for k in ('kills','assists','participation','damage','live_rp','squads_remaining')}
             snapshot['players']=[{'name':str(p.get('name',''))[:64],'hero':p.get('hero'),
                                   'hero_source':p.get('hero_source'),'hero_sample':p.get('hero_sample'),'slot':p.get('slot'),
                                   **({'hero_candidate':p['hero_candidate']} if p.get('hero_candidate') else {})}
@@ -727,7 +791,7 @@ class Store:
             row=self.db.execute('SELECT payload FROM lobby_rank WHERE scope=?',(scope,)).fetchone()
             return json.loads(row[0]) if row else None
 
-    def rank_progress(self, matches=None):
+    def rank_progress(self, matches=None, *, hud_scores=None):
         from matchlog.rp_progress import build_progress
         with self.lock:
             cfg=self.settings();scope='|'.join([cfg['season'],cfg['split'],nickname(cfg['self_name'])])
@@ -740,7 +804,7 @@ class Store:
             unique={((c.get('captured_at') or c.get('created')),c.get('total_rp'),c.get('rank'),c.get('progress')):c for c in checks}
             matches=self.all() if matches is None else matches
             matches=[m for m in matches if (m['season'],m['split'])==(cfg['season'],cfg['split'])]
-            return build_progress(cfg,matches,list(unique.values()))
+            return build_progress(cfg,matches,list(unique.values()),hud_scores=hud_scores)
 
     def calibrate_rp(self, value):
         value=int(value)
@@ -751,19 +815,48 @@ class Store:
             self.db.execute('INSERT INTO rp_checks VALUES (?,?,?,?)',(uuid.uuid4().hex,scope,time.time(),json.dumps(payload)))
             self.db.commit()
 
-    def season_climb(self, current, records=None):
+    def season_rank_overview(self, current, records):
+        """Build the active-season climb and rank peaks for the same player's known splits."""
+        from collections import defaultdict
         from matchlog.rp_progress import build_progress
-        cfg=self.settings();own=nickname(cfg['self_name']);season=cfg['season']
-        matches=[m for m in (self.all() if records is None else records) if m['season']==season]
-        splits={m['split'] for m in matches}|{cfg['split']};points=[]
-        for split in splits:
-            if split==cfg['split']:progress=current
+
+        cfg=self.settings()
+        owner=nickname(cfg['self_name'])
+        active=(cfg['season'],cfg['split'])
+        if not owner:
+            return current['points'],{}
+
+        matches_by_split=defaultdict(list)
+        for match in records:
+            if match.get('mode','ranked')=='ranked':
+                matches_by_split[(match['season'],match['split'])].append(match)
+        checks_by_split=defaultdict(list)
+        for table in ('rp_checks','lobby_rank'):
+            suffix='|'+owner
+            for key,at,raw in self.db.execute(
+                f'SELECT scope,created,payload FROM {table} WHERE substr(scope,-length(?))=?',(suffix,suffix)
+            ):
+                season,split,_=key.split('|',2)
+                checks_by_split[(season,split)].append({**json.loads(raw),'created':at})
+        for key,at,raw in self.db.execute(
+            "SELECT scope,created,payload FROM lobby_history WHERE json_extract(scope,'$[2]')=?",(owner,)
+        ):
+            season,split,_=json.loads(key)
+            checks_by_split[(season,split)].append({**json.loads(raw),'created':at,'source':'lobby'})
+
+        points=[]
+        peaks={}
+        for season,split in matches_by_split.keys()|checks_by_split.keys()|{active}:
+            if (season,split)==active:
+                progress=current
             else:
-                checks=[{**json.loads(raw),'created':at} for at,raw in self.db.execute('SELECT created,payload FROM rp_checks WHERE scope=?',('|'.join((season,split,own)),))]
-                checks.extend({**json.loads(raw),'created':at,'source':'lobby'} for at,raw in self.db.execute('SELECT created,payload FROM lobby_history WHERE scope=?',(json.dumps([season,split,own],ensure_ascii=False),)))
-                progress=build_progress({**cfg,'split':split,'initial_rp':None,'initial_rp_at':None},[m for m in matches if m['split']==split],checks)
-            points.extend({**point,'split':split} for point in progress['points'])
-        return sorted(points,key=lambda p:p['at'])
+                config={**cfg,'season':season,'split':split,'initial_rp':None,'initial_rp_at':None}
+                progress=build_progress(config,matches_by_split[(season,split)],checks_by_split[(season,split)])
+            if season==active[0]:
+                points.extend({**point,'split':split} for point in progress['points'])
+            if progress.get('peak'):
+                peaks.setdefault(season,{})[split]=progress['peak']
+        return sorted(points,key=lambda p:p['at']),peaks
 
     def save_profile(self, payload, path, timestamp=None):
         if nickname(payload.get('name',''))!=nickname(self.settings()['self_name']):return None
@@ -778,23 +871,45 @@ class Store:
             self.db.commit();return True
 
     def latest_profile(self):
+        choices=self.profile_snapshot_choices()
+        return choices[0] if choices else None
+
+    def profile_snapshot_choices(self):
+        """Keep captured modes and seasons separate, with field-level cache provenance."""
+        from matchlog.recognition import snapshot_profile_mode
+
+        def group(profile):
+            mode=snapshot_profile_mode(profile)
+            return (mode,profile.get('mode_label')) if mode in ('overall','unknown') else mode
+
         with self.lock:
-            rows=self.db.execute('SELECT created,payload FROM profile_snapshots WHERE scope=? ORDER BY created DESC LIMIT 30',
+            rows=self.db.execute('SELECT created,payload FROM profile_snapshots WHERE scope=? ORDER BY created DESC',
                 (nickname(self.settings()['self_name']),)).fetchall()
-            if not rows:return None
-            result=json.loads(rows[0][1]);cached={}
-            for at,raw in rows[1:]:
-                previous=json.loads(raw)
-                if previous.get('mode_label')!=result.get('mode_label'):continue
-                for section in ('lifetime','season'):
-                    if section=='season' and previous.get('selected_season')!=result.get('selected_season'):continue
-                    for key,value in (previous.get(section) or {}).items():
-                        if key in ('approximate_fields','display_values') or value is None:continue
-                        if (result.get(section) or {}).get(key) is None:
-                            result.setdefault(section,{})[key]=value;cached[section+'.'+key]=at
-                            shown=(previous.get(section) or {}).get('display_values',{}).get(key)
-                            if shown:result[section].setdefault('display_values',{})[key]=shown
-            return {**result,'cached_fields':cached,'captured_at':datetime.fromtimestamp(rows[0][0],timezone(timedelta(hours=8))).isoformat()}
+            decoded=[(at,json.loads(raw)) for at,raw in rows]
+            choices={}
+            for at,profile in decoded:
+                key=(group(profile),profile.get('selected_season'))
+                if key not in choices:
+                    choices[key]={**json.loads(json.dumps(profile)),'profile_mode':snapshot_profile_mode(profile),'cached_fields':{},
+                        'captured_at':datetime.fromtimestamp(at,timezone(timedelta(hours=8))).isoformat()}
+            for key,result in choices.items():
+                for at,previous in decoded:
+                    if group(previous)!=key[0]:continue
+                    if (result.get('profile_mode')=='ranked' and previous.get('selected_season')==key[1]
+                            and not result.get('peak_badges') and previous.get('peak_badges')):
+                        result['peak_badges']=previous['peak_badges']
+                    for section in ('lifetime','season'):
+                        if section=='season' and (previous.get('selected_season')!=key[1] or snapshot_profile_mode(previous)=='unknown'):continue
+                        for field,value in (previous.get(section) or {}).items():
+                            if field in ('approximate_fields','display_values') or value is None:continue
+                            if (result.get(section) or {}).get(field) is None:
+                                result.setdefault(section,{})[field]=value
+                                result['cached_fields'][section+'.'+field]=at
+                                shown=(previous.get(section) or {}).get('display_values',{}).get(field)
+                                if shown:result[section].setdefault('display_values',{})[field]=shown
+                                if field in (previous.get(section) or {}).get('approximate_fields',[]):
+                                    result[section].setdefault('approximate_fields',[]).append(field)
+            return list(choices.values())
 
     def finalize_snapshot(self, backup):
         """Promote the last HUD as a labeled fallback; never invent squad combat or RP."""
@@ -833,10 +948,16 @@ class Store:
             match.update(summary={**old_summary,'kind':'summary','players':players[:3],
                                   'placement':old_summary.get('placement'),'squad_kills':None,'warnings':[]},
                          record_source='last_snapshot',snapshot_at=backup['time'],_snapshot_created=now,snapshot_backup_id=backup['id'])
+            squads=backup.get('squads_remaining')
+            if backup.get('identity')=='self' and type(squads) is int and 1<=squads<=20:
+                match['snapshot_squads_remaining']=squads
             from matchlog.hud_score import plausible_hud_rp
             if backup.get('identity')=='self' and plausible_hud_rp(backup.get('live_rp'),match.get('entry_cost_at_start')):
-                match.update(snapshot_live_rp=backup['live_rp'],snapshot_rp_verified=True)
-            self.attach_heroes(match)
+                match.update(snapshot_live_rp=backup['live_rp'],snapshot_rp_verified=True,snapshot_rp_at=backup['time'])
+            elif 'snapshot_live_rp' in match and not match.get('snapshot_rp_at'):
+                # Older snapshots did not keep the RP timestamp separately.
+                match.pop('snapshot_rp_verified',None)
+            self.fill_hud_roster(match)
             self._fill_hud_start(match)
             self._save(match,commit=False)
             self.db.execute('UPDATE capture_rounds SET match_id=? WHERE id=?',(match['id'],rid))
@@ -854,6 +975,7 @@ def validate_roster(players, self_name):
 
 
 def teammate_stats(matches, config):
+    from matchlog.display_values import display_rp
     result={}
     friends={nickname(x) for x in config['friends']}
     for match in matches:
@@ -874,8 +996,8 @@ def teammate_stats(matches, config):
             for field in ('damage','kills','assists','knocks'):
                 if p.get(field) is not None:
                     row[field].append(p[field])
-            delta=(match.get('rank') or {}).get('delta')
-            if delta is not None and match.get('mode','ranked')=='ranked':
+            delta=display_rp(match)
+            if delta is not None:
                 row['my_rp']+=delta
                 row['rp_games']+=1
     for name in config['friends']:

@@ -14,10 +14,10 @@ _界面示意使用合成数据。_
 
 | 版本 | 适用场景 | 下载 |
 | --- | --- | --- |
-| Windows x64 安装版 | 日常使用，从开始菜单启动 | [EXE 安装包](https://github.com/NeckoZo/DiveTrail/releases/download/v1.0.0/DiveTrail-1.0.0-setup-win-x64.exe) |
-| Windows x64 便携版 | 解压试用，或让数据留在独立目录 | [ZIP 便携包](https://github.com/NeckoZo/DiveTrail/releases/download/v1.0.0/DiveTrail-1.0.0-portable-win-x64.zip) |
+| Windows x64 安装版 | 日常使用，从开始菜单启动 | [EXE 安装包](https://github.com/NeckoZo/DiveTrail/releases/download/v1.0.7/DiveTrail-1.0.7-setup-win-x64.exe) |
+| Windows x64 便携版 | 解压试用，或让数据留在独立目录 | [ZIP 便携包](https://github.com/NeckoZo/DiveTrail/releases/download/v1.0.7/DiveTrail-1.0.7-portable-win-x64.zip) |
 
-支持 Windows 10 / 11 x64。发行包自带 Python 和 OCR 模型。系统组件缺失时，按提示安装 [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 或 [Visual C++ x64 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。校验值和版本变更见 [v1.0.0 Release](https://github.com/NeckoZo/DiveTrail/releases/tag/v1.0.0)。
+支持 Windows 10 / 11 x64。发行包自带 Python 和 OCR 模型。系统组件缺失时，按提示安装 [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 或 [Visual C++ x64 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。校验值和版本变更见 [v1.0.7 Release](https://github.com/NeckoZo/DiveTrail/releases/tag/v1.0.7)。
 
 ## 三步开始
 

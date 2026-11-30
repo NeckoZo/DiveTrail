@@ -6,6 +6,9 @@ import time
 from matchlog.recognition import nickname
 
 
+DEBUG_OPACITY = 125
+
+
 @dataclass(frozen=True)
 class Notice:
     title: str
@@ -13,13 +16,11 @@ class Notice:
     tone: str='info'
     seconds: float=10
     evidence: str=''
-    lobby: bool=False
 
 
-def debug_position(monitor_top, monitor_bottom, work_top, work_bottom, height, *, lobby=False):
-    fraction = (1000 if lobby else 1220) / 1600
-    target = monitor_top + round((monitor_bottom - monitor_top) * fraction)
-    return min(max(work_top, target), max(work_top, work_bottom-height))
+def debug_position(work_left, work_top, work_right, work_bottom, width, height, margin):
+    return (max(work_left, work_right-width-margin),
+            work_top+max(0, (work_bottom-work_top-height)//2))
 
 
 def notice_symbol(notice):
@@ -237,7 +238,7 @@ class NativeNotifications:
             caption='DiveTrail · 档案提示' if guide else 'DiveTrail · 记录提示'
             hwnd=u.CreateWindowExW(0x8|0x80|0x08000000|0x20|0x80000,name,caption,0x80000000,0,0,width,height,None,None,instance,None)
             if not hwnd:raise OSError('CreateWindowEx failed')
-            u.SetLayeredWindowAttributes(hwnd,transparent_color,230 if guide else 155 if text_mode else 205,
+            u.SetLayeredWindowAttributes(hwnd,transparent_color,230 if guide else DEBUG_OPACITY if debug else 205,
                                          2 if text_mode else 1|2)
             if self._exclude_capture:
                 u.SetWindowDisplayAffinity(hwnd,0x11)
@@ -299,8 +300,7 @@ class NativeNotifications:
                                     debug_layout=layout
                                 finally:
                                     u.ReleaseDC(hwnd,dc)
-                        x=max(area.left,area.right-width-margin)
-                        y=debug_position(monitor.monitor.top,monitor.monitor.bottom,area.top,area.bottom,height,lobby=incoming.lobby)
+                        x,y=debug_position(area.left,area.top,area.right,area.bottom,width,height,margin)
                     else:x,y=area.right-width-px(20),area.bottom-height-px(18)
                     u.SetWindowPos(hwnd,W.HWND(-1),x,y,width,height,0x10|0x40)
                     u.InvalidateRect(hwnd,None,False)

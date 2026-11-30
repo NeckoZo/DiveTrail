@@ -447,7 +447,8 @@ class CaptureJournal:
             else:
                 target=source
                 target['round_id']=canonical
-            target.update(mode='ranked',mode_source='rank_page')
+            if target.get('mode_source') not in ('manual','user_confirmed'):
+                target.update(mode='ranked',mode_source='rank_page')
             self.store._save(target,commit=False)
             self.store.db.execute('UPDATE capture_rounds SET match_id=? WHERE id=?',(target['id'],canonical))
             self.store.db.execute("UPDATE capture_rounds SET phase='alias',game_key=?,match_id=? WHERE id=?",
@@ -789,6 +790,26 @@ class CaptureJournal:
                 (json.dumps(payload,ensure_ascii=False),signature,ident));self.store.db.commit()
             times=[r[0] for r in self.store.db.execute("SELECT created FROM capture_jobs WHERE round_id=? AND signature=? AND status!='dismissed'",(job['round_id'],signature))]
             return len(times)>=2 and max(times)-min(times)>=.3
+
+    def corroborated_rank(self, ident, observed):
+        # Only fill an unreadable breakdown. Contradictory math and fading cards stay pending.
+        fields=('delta','progress','capacity','rank')
+        if (observed.get('tally_reason')!='partial' or not observed.get('rank')
+                or observed.get('rank_anchor_status')=='ambiguous'
+                or not all(type(observed.get(k)) is int for k in fields[:3])
+                or not 0<=observed['progress']<=observed['capacity'] or observed['capacity']<=0):return False
+        with self.store.lock:
+            rows=self.store.db.execute('''SELECT other.payload FROM capture_jobs me JOIN capture_jobs other
+                ON other.round_id=me.round_id AND other.scope=me.scope
+                WHERE me.id=? AND other.id!=me.id AND other.path!=me.path AND other.status!='dismissed'
+                AND abs(other.created-me.created) BETWEEN 1.2 AND 30''',(ident,)).fetchall()
+        for raw, in rows:
+            other=json.loads(raw or '{}')
+            if (other.get('kind')=='rank' and other.get('tally_reason')=='partial'
+                    and other.get('rank_anchor_status')!='ambiguous'
+                    and not (observed.get('game_key') and other.get('game_key') and observed['game_key']!=other['game_key'])
+                    and all(other.get(k)==observed[k] for k in fields)):return True
+        return False
 
     def finish(self, ident, status, error=None):
         with self.store.lock:

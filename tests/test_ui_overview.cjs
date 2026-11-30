@@ -1,7 +1,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { insights, trajectory, playedTime } = require('../ui/overview.js');
+const { insights, relativePoints, trajectory, playedTime } = require('../ui/overview.js');
 
 test('range analysis counts a real zero, preserves missing damage, and sorts a common roster', () => {
   const a={hero:'万蒂奇',damage:0}, b={hero:'万蒂奇',damage:1200}, c={hero:'万蒂奇'};
@@ -29,4 +29,18 @@ test('played time clips the window, merges overlap, and ignores unknown or edite
     {round_started_at:at(30), settled_at:at(40), time_corrected:true},
   ];
   assert.deepEqual(playedTime(rows,base,base+20*60000), {milliseconds:12*60000,games:3});
+});
+
+test('share and uncalibrated overview use the same ranked scores and explicit gaps', () => {
+  const rows=[
+    {id:'hud',mode:'ranked',display_rp:71,display_rp_source:'最后快照'},
+    {id:'event',mode:'event'},
+    {id:'missing',mode:'ranked'},
+    {id:'rank',mode:'ranked',display_rp:-33},
+  ];
+  const score=row=>row.display_rp;
+  const points=relativePoints(rows,score);
+  assert.deepEqual(points.slice(1).map(p=>[p.match_id,p.value,p.from_hud]),
+    [['rank',-33,false],['missing',null,false],['hud',38,true]]);
+  assert.deepEqual(trajectory(rows,score),[0,-33,null,38]);
 });

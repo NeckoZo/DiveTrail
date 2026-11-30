@@ -3,6 +3,7 @@
 from math import isfinite
 import unicodedata
 
+from matchlog.display_values import display_rp
 from matchlog.heroes import LABELS, canonical_hero
 from matchlog.recognition import display_name, nickname
 
@@ -67,8 +68,7 @@ def player_hero_stats(matches, config):
         placement = summary.get('placement')
         has_placement = type(placement) is int and 1 <= placement <= 30
         win = has_placement and placement == 1
-        rank = match.get('rank') or {}
-        delta = rank.get('delta')
+        delta = display_rp(match)
         for key, participant in participants.items():
             row = players[key]
             row['games'] += 1

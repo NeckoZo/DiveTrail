@@ -18,6 +18,16 @@ for tier,widths in [('新秀',[250]*4),('青铜',[500]*4),('白银',[500,500,750
     for division,width in zip(['IV','III','II','I'],widths):
         DIVISIONS.append((f'{tier} {division}',base,width));base+=width
 
+RANK_LEVELS=tuple(name for name,_,_ in DIVISIONS)+('大师','猎杀者')
+_RANK_LEVEL_INDEX={name.replace(' ',''):i for i,name in enumerate(RANK_LEVELS)}
+
+
+def rank_level(name):
+    key=re.sub(r'\s+','',str(name or '')).replace('铂金','白金').upper()
+    if key in ('APEXPREDATOR','PREDATOR','顶尖猎杀者','猎杀'):
+        key='猎杀者'
+    return _RANK_LEVEL_INDEX.get(key,-1)
+
 
 class RankState(TypedDict, total=False):
     rank: str
@@ -67,9 +77,10 @@ def rank_from_total(total: int | float | None, season: str = 'S31') -> RankState
     return {'rank':'大师','total_rp':total,'progress':None,'capacity':None} if total>=16000 else {}
 
 
-def build_progress(config, matches, checks, now=None):
+def build_progress(config, matches, checks, now=None, *, hud_scores=None):
     from time import time
-    from matchlog.rp_reconcile import review, window_net
+    from matchlog.display_values import display_score
+    from matchlog.rp_reconcile import apply_review, review, window_net
     def clean_rank(data):return {k:v for k,v in data.items() if k in ('rank','progress','capacity','next_rank','total_rp')}
     season=config['season'];start=stamp(config.get('initial_rp_at'))
     reviewed,anchors,gaps=review(config,matches,checks)
@@ -85,9 +96,18 @@ def build_progress(config, matches, checks, now=None):
         rank=m.get('rank') or {};row=by_id[m['id']];at=row['at']
         backfill=m.get('record_origin')=='upload' and not m.get('time_corrected')
         if backfill and latest_anchor is not None:at=min(at,latest_anchor-.001)
-        events.append({'kind':'match','at':at,'match_id':m['id'],'delta':row['value'],
-                       'absolute':rank_total(rank,season),'rank_data':rank,'source':'upload' if backfill else 'settlement','time_pending':backfill,
-                       'label':'补录 · 时间待确认' if backfill else 'RP 待复核' if row['source']=='pending'
+        score_match={**m,'mode':'ranked'}
+        if hud_scores is not None and m['id'] in hud_scores:
+            score_match['hud_rp_evidence']=hud_scores[m['id']]
+        effective=apply_review(score_match,row)
+        delta,score_source=display_score(effective)
+        from_hud=score_source=='最后快照'
+        absolute=rank_total(rank,season) if not backfill and row['source']!='pending' else None
+        events.append({'kind':'match','at':at,'match_id':m['id'],'delta':delta,'from_hud':from_hud,
+                       'absolute':absolute,'rank_data':rank,'source':'upload' if backfill else 'settlement','time_pending':backfill,
+                       'verified_delta':row['source']=='settlement' and not row['estimate'] and not m.get('rp_manual')
+                                        and m.get('record_origin') not in ('manual','upload'),
+                       'label':'补录 · 时间待确认' if backfill else '最后快照' if from_hud else 'RP 待复核' if row['source']=='pending'
                        else 'RP 复核' if row['source']!='settlement'
                        else '最后快照' if m.get('record_source')=='last_snapshot' else '对局结算'})
     for check in checks:
@@ -108,26 +128,57 @@ def build_progress(config, matches, checks, now=None):
             event=events[i];inferred[i]=value
             value=value-event['delta'] if value is not None and event.get('delta') is not None else None
     points=[];total=None;latest_read=None;uncertain=False;last_absolute=None
+    peak=None
+    peak_order=(-1,-1)
+    verified_chain=False
+    used_hud=False
+    missing_rp=False
     for i,e in enumerate(events):
         before=total
-        if e['kind']=='initial':total=e['value']
+        point_value=None
+        if e['kind']=='initial':
+            total=e['value']
+            uncertain=used_hud=missing_rp=False
         elif e['kind']=='match':
             delta=e.get('delta')
             estimate=inferred[i] if i in inferred else total+delta if total is not None and delta is not None else None
             if e['absolute'] is not None:
                 total=e['absolute'];uncertain=False
-                e['adjustment']=total-estimate if estimate is not None else None
+                e['adjustment']=total-estimate if estimate is not None and not missing_rp else None
+                used_hud=missing_rp=False
                 latest_read={**rank_from_total(total,season),**clean_rank(e['rank_data']),'total_rp':total,'at':e['at'],'source':e['source']}
                 last_absolute=e['at']
             else:
-                total=estimate;uncertain=uncertain or delta is None
+                missing_rp=missing_rp or delta is None
+                used_hud=used_hud or e['from_hud']
+                uncertain=missing_rp or used_hud
+                # An unknown match leaves an explicit gap. Later known deltas
+                # can still move the last known total until a new anchor arrives.
+                if estimate is not None:
+                    total=point_value=estimate
         else:
-            total=e['absolute'];e['adjustment']=total-before if before is not None else None
+            total=e['absolute'];e['adjustment']=total-before if before is not None and not missing_rp else None
             uncertain=False;last_absolute=e['at']
+            used_hud=missing_rp=False
             latest_read={**rank_from_total(total,season),**clean_rank(e['rank_data']),'total_rp':total,'at':e['at'],'source':e['source']}
-            # Repeated identical lobby reads update freshness without cluttering the graph.
-            if points and points[-1]['value']==total:continue
-        points.append({k:v for k,v in {**e,'value':total,'uncertain':uncertain}.items() if k not in ('rank_data','absolute')})
+        if e.get('absolute') is not None:
+            rank_data=e['rank_data']
+            verified_chain=(e['source'] in ('settlement','lobby') and not e.get('time_pending')
+                            and rank_data.get('rank_anchor_status')!='ambiguous'
+                            and not rank_data.get('tally_pending'))
+        elif e['kind']=='match':
+            verified_chain=verified_chain and e['verified_delta'] and e['delta'] is not None and not e['from_hud']
+        if verified_chain and total is not None:
+            level=rank_level((e['rank_data'] if e.get('absolute') is not None else {}).get('rank'))
+            if level<0:level=rank_level(rank_from_total(total,season).get('rank'))
+            if level>=0 and (level,total)>peak_order:
+                peak_order=(level,total)
+                peak={'rank':RANK_LEVELS[level],'rp':total}
+        # Repeated identical lobby reads update freshness without cluttering the graph.
+        if e['kind']=='calibration' and points and points[-1]['value']==total:continue
+        if e['kind']!='match' or e['absolute'] is not None:point_value=total
+        points.append({k:v for k,v in {**e,'value':point_value,'uncertain':uncertain}.items()
+                       if k not in ('rank_data','absolute','verified_delta')})
     if latest_read:
         current={**latest_read,'estimated_total':total,'uncertain':uncertain,
                  'estimated':bool(points and last_absolute is not None and points[-1]['at']>last_absolute)}
@@ -136,7 +187,8 @@ def build_progress(config, matches, checks, now=None):
         current={**rank_from_total(total,season),'total_rp':total,'at':points[-1]['at'],
                  'source':'initial','estimated':True,'estimated_total':total,'uncertain':uncertain}
     else:current=None
-    return {'points':points,'current':current,'total_rp':total,'uncertain':uncertain,
+    if current:current.update(used_hud=used_hud,missing_rp=missing_rp)
+    return {'points':points,'current':current,'peak':peak,'total_rp':total,'uncertain':uncertain,
             'recorded_delta':sum(r['value'] or 0 for r in reviewed),
             'recent_net':window_net(reviewed,anchors,now-43200,now),
             'recent_net_24':window_net(reviewed,anchors,now-86400,now),
