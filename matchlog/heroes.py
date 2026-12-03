@@ -8,7 +8,7 @@ from matchlog.image_storage import read_gray_template
 
 HERO_BOXES=[(.035,.748,.065,.795),(.034,.804,.067,.854),(.045,.897,.085,.95)]
 NAME_BOXES=[(.071,.749,.205,.780),(.071,.804,.225,.839),(.089,.895,.215,.928)]
-REFERENCE_REVISION='261130'
+REFERENCE_REVISION='261203'
 LABELS={'vantage':'万蒂奇','loba':'罗芭','pathfinder':'探路者','crypto':'密客',
         'bangalore':'班加罗尔','ash':'艾许','alter':'变幻','caustic':'侵蚀','wraith':'恶灵',
         'lifeline':'命脉','seer':'希尔','conduit':'导管','mad-maggie':'疯玛吉',

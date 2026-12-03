@@ -87,4 +87,15 @@ class ProfileSnapshotChoices(unittest.TestCase):
             rich=season_peak_entries(['badge-one','badge-two'],peaks['S31'])
             self.assertEqual((rich[0]['asset'],rich[0]['split']),('gold-1',1))
             self.assertEqual((rich[1]['badge_index'],rich[1]['split']),(1,2))
-            self.assertEqual(season_peak_entries(['unreadable'],peaks['S31'])[0]['badge_index'],0)
+            self.assertEqual(season_peak_entries(['unreadable'],peaks['S31'])[0]['asset'],'gold-1')
+
+    def test_latest_tooltip_crop_keeps_last_valid_same_season_badge(self):
+        for at, season, badge in ((10,'S31','platinum'),(20,'S30','silver'),(30,'S31','tooltip')):
+            self.store.save_profile({
+                'name':'ProfileFixture','mode_label':'排位赛','selected_season':season,
+                'peak_badges':[badge],'season':{'matches':at},
+            },self.store.root/'profile.png',at)
+        with patch('matchlog.rank_badges.profile_badge_rank',side_effect={'platinum':'白金 II',
+                   'silver':'白银 I','tooltip':None}.get):
+            recent=self.store.profile_snapshot_choices()[0]
+        self.assertEqual((recent['season']['matches'],recent['peak_badges']),(30,['platinum']))

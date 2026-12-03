@@ -876,6 +876,7 @@ class Store:
 
     def profile_snapshot_choices(self):
         """Keep captured modes and seasons separate, with field-level cache provenance."""
+        from matchlog.rank_badges import verified_profile_badges
         from matchlog.recognition import snapshot_profile_mode
 
         def group(profile):
@@ -893,11 +894,19 @@ class Store:
                     choices[key]={**json.loads(json.dumps(profile)),'profile_mode':snapshot_profile_mode(profile),'cached_fields':{},
                         'captured_at':datetime.fromtimestamp(at,timezone(timedelta(hours=8))).isoformat()}
             for key,result in choices.items():
+                if result['profile_mode']=='ranked':
+                    result['peak_badges']=verified_profile_badges(result.get('peak_badges') or [])
                 for at,previous in decoded:
                     if group(previous)!=key[0]:continue
-                    if (result.get('profile_mode')=='ranked' and previous.get('selected_season')==key[1]
-                            and not result.get('peak_badges') and previous.get('peak_badges')):
-                        result['peak_badges']=previous['peak_badges']
+                    if (result['profile_mode']=='ranked' and previous.get('selected_season')==key[1]
+                            and previous.get('peak_badges')):
+                        current=result['peak_badges']
+                        if not current:
+                            result['peak_badges']=verified_profile_badges(previous['peak_badges'])
+                        elif len(current)==2 and not all(current) and len(previous['peak_badges'])==2:
+                            prior=verified_profile_badges(previous['peak_badges'])
+                            if prior:
+                                result['peak_badges']=[badge or prior[index] for index,badge in enumerate(current)]
                     for section in ('lifetime','season'):
                         if section=='season' and (previous.get('selected_season')!=key[1] or snapshot_profile_mode(previous)=='unknown'):continue
                         for field,value in (previous.get(section) or {}).items():

@@ -1306,6 +1306,60 @@
       "source": "Local HUD portrait, visually reviewed 2026-11-30",
       "capture": "hud-frame-261130-000537",
       "slot": 0
+    },
+    {
+      "file": "horizon/hud-261203-1.png",
+      "hero": "horizon",
+      "label": "地平线",
+      "source": "visually verified gameplay HUD portrait crop"
+    },
+    {
+      "file": "bangalore/hud-261203-1.png",
+      "hero": "bangalore",
+      "label": "班加罗尔",
+      "source": "visually verified gameplay HUD portrait crop"
+    },
+    {
+      "file": "bangalore/hud-261203-2.png",
+      "hero": "bangalore",
+      "label": "班加罗尔",
+      "source": "visually verified gameplay HUD portrait crop"
+    },
+    {
+      "file": "alter/hud-261203-1.png",
+      "hero": "alter",
+      "label": "变幻",
+      "source": "visually verified gameplay HUD portrait crop"
+    },
+    {
+      "file": "alter/hud-261203-2.png",
+      "hero": "alter",
+      "label": "变幻",
+      "source": "visually verified gameplay HUD portrait crop"
+    },
+    {
+      "file": "alter/hud-261203-3.png",
+      "hero": "alter",
+      "label": "变幻",
+      "source": "visually verified gameplay HUD portrait crop"
+    },
+    {
+      "file": "alter/hud-261203-4.png",
+      "hero": "alter",
+      "label": "变幻",
+      "source": "visually verified gameplay HUD portrait crop"
+    },
+    {
+      "file": "ballistic/hud-261203-1.png",
+      "hero": "ballistic",
+      "label": "弹道",
+      "source": "visually verified gameplay HUD portrait crop"
+    },
+    {
+      "file": "ballistic/hud-261203-2.png",
+      "hero": "ballistic",
+      "label": "弹道",
+      "source": "visually verified gameplay HUD portrait crop"
     }
   ]
 }

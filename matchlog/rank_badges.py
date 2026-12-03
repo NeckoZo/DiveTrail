@@ -153,10 +153,9 @@ def profile_peak_badges(image):
         icon.thumbnail((92,92),Image.Resampling.LANCZOS)
         out=BytesIO();icon.save(out,format='WEBP',lossless=True)
         return base64.b64encode(out.getvalue()).decode('ascii')
-    pair=[badge(.748),badge(.891)]
+    pair=verified_profile_badges([badge(.748),badge(.891)])
     if any(pair):return pair
-    single=badge(.82)
-    return [single] if single else []
+    return verified_profile_badges([badge(.82)])
 
 
 def _badge_features(image):
@@ -260,6 +259,12 @@ def _rank_from_features(features,templates):
     return f'{tier} {ROMAN[numerals[0][1]]}'
 
 
+def verified_profile_badges(badges):
+    """Retain the split positions while discarding tooltip and text crops."""
+    slots=[badge if isinstance(badge,str) and profile_badge_rank(badge) else None for badge in badges[:2]]
+    return slots if any(slots) else []
+
+
 def season_peak_entries(badges,observed):
     from matchlog.rp_progress import rank_level
 
@@ -268,11 +273,11 @@ def season_peak_entries(badges,observed):
         photographed=profile_badge_rank(badge) if badge else None
         photographed_level=rank_level(photographed)
         if photographed in TIERS:photographed_level=rank_level(f'{photographed} I')
-        if peak and (not badge or (photographed and rank_level(peak['rank'])>photographed_level)):
+        if peak and (not photographed or rank_level(peak['rank'])>photographed_level):
             tier,*division=peak['rank'].split()
             numeral=next((n for n,roman in ROMAN.items() if division==[roman]),1)
             return {**peak,'split':split,'asset':f'{_PROFILE_TIERS[tier]}-{numeral}'}
-        if badge:
+        if photographed:
             result={'badge_index':index,'split':split,'rank':photographed}
             if peak and photographed==peak['rank']:result['rp']=peak['rp']
             return result
