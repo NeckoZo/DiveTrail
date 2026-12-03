@@ -617,10 +617,10 @@ class Api:
     def check_release_update(self,force=False):
         return self._updates.check(self._update_edition(),force=force is True) if self._desktop else {'status':'unavailable'}
 
-    def start_release_update(self, version):
+    def start_release_update(self, version, full=False):
         if not self._desktop or not self._window:
             return {'ok':False,'message':'请在尾迹窗口中发起更新。'}
-        return self._desktop_updates.start(self._update_edition(),version)
+        return self._desktop_updates.start(self._update_edition(),version,full=full is True)
 
     def release_update_status(self):
         return self._desktop_updates.status()

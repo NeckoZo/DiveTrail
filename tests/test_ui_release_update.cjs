@@ -9,11 +9,11 @@ const block = (start, end) => source.slice(source.indexOf(start), source.indexOf
 const dialogCode = block('const activeReleaseStages', 'if(window.pywebview?.api?.check_release_update)startReleaseChecks()');
 const startupCode = block('function maybeShowStartupDialogs()', 'function renderRecovery()');
 
-function fixture({selfName = '', automatic = true} = {}) {
+function fixture({selfName = '', automatic = true, autoUpdate = false, incremental = false} = {}) {
   const elements = new Map();
   const timers = [];
   let active = null;
-  const result = {status: 'available', version: '1.0.2', automatic, size: 12, notes: '## 变化\n<img alt="例子">'};
+  const result = {status: 'available', version: '1.0.2', automatic, size: 12, incremental, notes: '## 变化\n<img alt="例子">'};
   const calls = [];
   const stages = [{stage: 'downloading', received: 3, total: 12}, {stage: 'waiting'}, {stage: 'error'}];
   function select(id) {
@@ -42,7 +42,7 @@ function fixture({selfName = '', automatic = true} = {}) {
   `, {
     window: {pywebview: {api}},
     document: {hidden: false, addEventListener() {}},
-    state: {config: {self_name: selfName}},
+    state: {config: {self_name: selfName, auto_update: autoUpdate}},
     $: select, fmt: value => String(value), action: fn => fn(),
     showUsageGuide: () => select('#usage-dialog').showModal(),
     setTimeout: callback => timers.push(callback),
@@ -93,4 +93,15 @@ test('release without a verified asset still offers the release page', async () 
   assert.equal(select('#release-update-install').hidden, true);
   await select('#release-update-page').onclick();
   assert.deepEqual(calls, [['check_release_update'], ['open_releases']]);
+});
+
+test('automatic updates only download an incremental package and keep the user in the app', async () => {
+  const full = fixture({selfName: 'Player', autoUpdate: true});
+  await full.handlers.checkReleaseUpdate();
+  assert.deepEqual(full.calls, [['check_release_update']]);
+  assert.equal(full.select('#release-update-page').hidden, true);
+  const delta = fixture({selfName: 'Player', autoUpdate: true, incremental: true});
+  await delta.handlers.checkReleaseUpdate();
+  assert.deepEqual(delta.calls.slice(0, 2), [['check_release_update'], ['start_release_update', '1.0.2']]);
+  assert.equal(delta.select('#release-update-dialog').open, true);
 });

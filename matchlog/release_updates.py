@@ -46,15 +46,21 @@ def version_parts(value):
     return tuple(map(int, match.groups())) if match else None
 
 
-def release_assets(release, version):
+def delta_name(version, current, edition):
+    return f'DiveTrail-{version}-from-{current}-{edition}-delta-win-x64.zip'
+
+
+def release_assets(release, version, current=None):
     """Accept only the edition packages associated with the official release tag."""
     assets = release.get('assets')
     if (release.get('draft') is not False or release.get('prerelease') is not False
             or not isinstance(assets, list)):
         return {}
     selected = {}
-    for edition, suffix in ASSET_SUFFIX.items():
-        name = f'DiveTrail-{version}-{suffix}'
+    names = {edition: f'DiveTrail-{version}-{suffix}' for edition, suffix in ASSET_SUFFIX.items()}
+    if current is not None:
+        names.update({(edition, 'delta'): delta_name(version, current, edition) for edition in ASSET_SUFFIX})
+    for key, name in names.items():
         matches = [item for item in assets if isinstance(item, dict) and item.get('name') == name]
         if len(matches) != 1:
             continue
@@ -65,7 +71,7 @@ def release_assets(release, version):
         size = item.get('size')
         if (item.get('state') == 'uploaded' and item.get('browser_download_url') == url
                 and digest and type(size) is int and 0 < size <= MAX_ASSET_SIZE):
-            selected[edition] = ReleaseAsset(name, url, size, digest[1])
+            selected[key] = ReleaseAsset(name, url, size, digest[1])
     return selected
 
 
@@ -111,7 +117,8 @@ class ReleaseUpdates:
             available = newest > self._installed
             self._result = {'status': 'available' if available else 'current', 'version': version}
             if available:
-                self._assets = release_assets(release, version)
+                current = '.'.join(map(str, self._installed))
+                self._assets = release_assets(release, version, current)
                 body = release.get('body')
                 if isinstance(body, str) and (notes := body.strip()):
                     self._result['notes'] = notes[:NOTES_LIMIT - 1] + '…' if len(notes) > NOTES_LIMIT else notes
@@ -119,25 +126,41 @@ class ReleaseUpdates:
             self._result = {'status': 'unavailable'}
         self._expires = self._clock() + (600 if self._result['status'] == 'unavailable' else 3600)
 
+    def _delta(self, edition):
+        delta = self._assets.get((edition, 'delta'))
+        full = self._assets.get(edition)
+        return delta if delta and (not full or delta.size < full.size) else None
+
     def check(self, edition=None, *, force=False):
         with self._lock:
             if force:self._expires=float('-inf')
             self._refresh()
             result = self._result.copy()
             if edition is not None and result['status'] == 'available':
-                asset = self._assets.get(edition) if isinstance(edition, str) else None
+                full = self._assets.get(edition) if isinstance(edition, str) else None
+                delta = self._delta(edition) if isinstance(edition, str) else None
+                asset = delta or full
                 result['automatic'] = asset is not None
                 if asset:
                     result['size'] = asset.size
+                if delta:
+                    result['incremental'] = True
+                    if full:
+                        result['full_size'] = full.size
             return result
 
-    def download(self, edition, version, directory, progress=None):
+    def download(self, edition, version, directory, progress=None, *, incremental=None):
         """Download into a private, existing staging directory and return the verified file."""
         with self._lock:
             self._refresh()
             if self._result['status'] != 'available' or self._result.get('version') != version:
                 raise UpdateDownloadError('检测到的新版本已变化，请重新检查更新。')
-            asset = self._assets.get(edition) if isinstance(edition, str) else None
+            asset = None
+            if isinstance(edition, str):
+                if incremental is not False:
+                    asset = self._delta(edition)
+                if asset is None and incremental is not True:
+                    asset = self._assets.get(edition)
         if not asset:
             raise UpdateDownloadError('这个版本未提供可校验的更新包，请到发布页手动下载。')
 

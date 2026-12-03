@@ -32,6 +32,27 @@ def stream_response(status=200, chunks=(), headers=None):
 
 
 class ReleaseUpdatesTests(unittest.TestCase):
+    def test_delta_selection_matches_edition_and_exact_source_version(self):
+        from matchlog.release_updates import delta_name
+
+        assets = [
+            asset(payload=b'full portable'),
+            asset('setup-win-x64.exe', payload=b'full installed'),
+            asset('from-1.0.0-portable-delta-win-x64.zip', payload=b'delta'),
+            asset('from-1.9.9-installed-delta-win-x64.zip', payload=b'wrong baseline'),
+        ]
+        release = response(draft=False, prerelease=False, assets=assets)
+        get = Mock(side_effect=[release, stream_response(chunks=(b'delta',))])
+        updater = ReleaseUpdates('1.0.0', get=get)
+        self.assertTrue(updater.check('portable')['incremental'])
+        self.assertEqual(updater.check('portable')['size'], 5)
+        self.assertNotIn('incremental', updater.check('installed'))
+        with TemporaryDirectory() as work:
+            name = updater.download('portable', '1.10.0', work, incremental=True).name
+            self.assertEqual(name, delta_name('1.10.0', '1.0.0', 'portable'))
+            with self.assertRaises(UpdateDownloadError):
+                updater.download('installed', '1.10.0', work, incremental=True)
+
     def test_newer_release_notifies_and_cache_isolated(self):
         now = Mock(return_value=100)
         get = Mock(return_value=response())

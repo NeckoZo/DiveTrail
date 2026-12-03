@@ -39,9 +39,16 @@ Ruff 从语法和执行错误起步，格式检查先覆盖测试、更新日志
 
 构建器核对 Python 和 OCR 模型的 SHA-256，验证独立的运行时及离线 OCR，随后在 `output/release/` 生成 ZIP。依赖版本随包写入 `runtime/requirements.lock`。在干净 Windows 中解压并验证 [首次使用](PORTABLE-START.md)。
 
-目前使用 1.0.0 的用户要手动安装 1.0.1 一次。以后安装版和便携版可以通过应用内弹窗下载安装。源码运行环境继续通过发布页获取新版。
+1.0.0 用户需先升级一次，才能使用内置更新。支持内置更新的安装版和便携版都能在「设置 → 检查更新」下载安装，并在 Apex 退出后自动重启。
 
-正式发布时，把说明和对应版本的 `DiveTrail-版本-setup-win-x64.exe` 与 `DiveTrail-版本-portable-win-x64.zip` 上传到公开仓库的 GitHub Release，再发布为最新正式版。应用从正式版本说明读取弹窗内容，按当前版本类型选择文件，并使用 GitHub 提供的 SHA-256 校验值验证下载。测试版、草稿和缺少可校验附件的版本不能启动应用内安装。
+正式发布时，将说明、安装 EXE、便携 ZIP 和已验证的增量包上传到公开仓库的同一个 GitHub Release，再发布为最新正式版。应用按当前版本和类型选择直达最新版的增量包，以 GitHub 提供的 SHA-256 校验下载。没有适用增量，或本机复用文件未通过校验时，可以在应用内确认下载完整包。开启自动安装时，只会自动下载增量包。
+
+每次打包时保留对应的完整便携 ZIP。安装版构建时用 `--baseline-output` 保存安装版程序快照，供后续构建对比。快照只留作构建输入，公开发布仍使用安装 EXE。对仍在支持范围内的旧版分别重复传入 `--base`，为各版本生成可跳过中间版本的直达增量包。安装版和便携版分别构建。
+
+```powershell
+python tools/build_delta.py --edition portable --target <本版便携ZIP> --base <旧版便携ZIP> --output <发布目录>
+python tools/build_delta.py --edition installed --target <本版安装快照> --base <旧版安装快照> --output <发布目录>
+```
 
 ## 维护和版本
 

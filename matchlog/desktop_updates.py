@@ -65,17 +65,21 @@ class DesktopUpdates:
         with self._lock:
             self._status = {'stage': stage, 'message': message, **progress}
 
-    def start(self, edition, version):
+    def start(self, edition, version, *, full=False):
         if edition not in ('portable', 'installed') or not isinstance(version, str):
             return {'ok': False, 'message': '此版本请从发布页手动更新。'}
         release = self._releases.check(edition)
         if release.get('version') != version or not release.get('automatic'):
             return {'ok': False, 'message': '该版本暂时无法自动安装，请打开发布页下载。'}
+        incremental = bool(release.get('incremental')) and not full
+        size = release.get('full_size') if full and release.get('incremental') else release['size']
+        if not size:
+            return {'ok': False, 'message': '此版本暂未提供可校验的完整包。'}
         with self._lock:
             if self._status['stage'] not in ('idle', 'error') or self._stop.is_set():
                 return {'ok': False, 'message': '已有更新任务正在运行。'}
-            self._status = {'stage': 'downloading', 'received': 0, 'total': release['size']}
-        threading.Thread(target=self._run, args=(edition, version), daemon=True,
+            self._status = {'stage': 'downloading', 'received': 0, 'total': size}
+        threading.Thread(target=self._run, args=(edition, version, incremental), daemon=True,
                          name='desktop-update').start()
         return {'ok': True}
 
@@ -84,7 +88,7 @@ class DesktopUpdates:
             raise UpdateDownloadError('下载已取消。')
         self._report('downloading', received=received, total=total)
 
-    def _run(self, edition, version):
+    def _run(self, edition, version, incremental):
         work = None
         handed_off = False
         try:
@@ -93,11 +97,19 @@ class DesktopUpdates:
             parent = _work_root()
             _prune_old_setups(parent)
             work = Path(tempfile.mkdtemp(dir=parent, prefix=f'{edition}-'))
-            package = self._releases.download(edition, version, work, self._progress)
+            package = self._releases.download(edition, version, work, self._progress, incremental=incremental)
             if self._stop.is_set():
                 return
             self._report('preparing', '正在准备安装文件…')
-            if edition == 'portable':
+            if incremental:
+                from matchlog.portable_update import prepare_portable_worker, stage_delta_update
+
+                installed = edition == 'installed'
+                staged = stage_delta_update(package, work, self._root, self._current, version, installed=installed)
+                package.unlink()
+                command = prepare_portable_worker(staged, work, self._root, os.getpid(), self._current, version,
+                                                  installed=installed)
+            elif edition == 'portable':
                 from matchlog.portable_update import prepare_portable_worker, stage_portable_update
 
                 staged = stage_portable_update(package, work, version)
@@ -118,10 +130,11 @@ class DesktopUpdates:
             self._close_window()
         except (UpdateDownloadError, PortableUpdateError) as error:
             if not self._stop.is_set():
-                self._report('error', str(error))
+                self._report('error', str(error), **(
+                    {'full_fallback': True} if incremental and isinstance(error, PortableUpdateError) else {}))
         except Exception:
             logging.exception('Desktop update preparation failed')
-            self._report('error', '无法准备更新。请重试，或打开发布页下载完整发行包。')
+            self._report('error', '无法准备更新，请在软件内重试。')
         finally:
             if work is not None and not handed_off:
                 shutil.rmtree(work, ignore_errors=True)

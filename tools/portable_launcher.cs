@@ -31,7 +31,6 @@ internal static class PortableLauncher
         return false;
     }
 
-#if !INSTALLED
     private static bool ResumeInterruptedUpdate(string root)
     {
         string journal = Path.Combine(root, ".divetrail-update");
@@ -50,13 +49,15 @@ internal static class PortableLauncher
         string parent = Process.GetCurrentProcess().Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string target = root.TrimEnd(Path.DirectorySeparatorChar) + "\\.";
         var start = new ProcessStartInfo(runtime, "-I -B \"" + script + "\" recover \"" + target + "\" " + parent);
+#if INSTALLED
+        start.Arguments += " --installed";
+#endif
         start.WorkingDirectory = runner;
         start.UseShellExecute = false;
         start.CreateNoWindow = true;
         Process.Start(start);
         return true;
     }
-#endif
 
     [STAThread]
     private static void Main(string[] args)
@@ -64,14 +65,14 @@ internal static class PortableLauncher
         try
         {
             string root = AppDomain.CurrentDomain.BaseDirectory;
+            if (ResumeInterruptedUpdate(root))
+                return;
             string runtime = Path.Combine(root, "runtime", "pythonw.exe");
             #if INSTALLED
             string entry = Path.Combine(root, "matchlog-entry.py");
             const string mode = "--installed";
             const string missingFiles = "尾迹的安装文件不完整，请重新运行 DiveTrail 安装程序。";
             #else
-            if (ResumeInterruptedUpdate(root))
-                return;
             string entry = Path.Combine(root, "portable-entry.py");
             const string mode = "--portable";
             const string missingFiles = "请先解压整个 ZIP 文件，再运行文件夹里的 DiveTrail.exe。";

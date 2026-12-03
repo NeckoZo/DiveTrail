@@ -1992,13 +1992,15 @@ const releaseStageMessages={
   preparing:'正在校验并准备安装…',
   waiting:'退出 Apex 后，尾迹会自动安装更新。',
   installing:'正在安装更新，完成后尾迹会重新打开。',
-  error:'更新失败，请重试或打开发布页。',
+  error:'更新失败，请重试。',
 };
 const promptedReleaseVersions=new Set();
+const autoStartedReleaseVersions=new Set();
 let releaseUpdate=null,releaseUpdateSnapshot={stage:'idle'};
 let releaseUpdateStarting=false,releaseUpdateChecking=false;
 function releaseUpdateSize(bytes){
-  return Number.isFinite(bytes)&&bytes>0?`${fmt(bytes/1024/1024,1)} MB`:'';
+  if(!Number.isFinite(bytes)||bytes<=0)return '';
+  return bytes<1024*1024?`${fmt(bytes/1024,1)} KiB`:`${fmt(bytes/1024/1024,1)} MiB`;
 }
 function releaseUpdateNotes(notes){
   if(typeof notes!=='string'||!notes.trim())return '此版本未提供摘要。';
@@ -2020,13 +2022,17 @@ function renderReleaseUpdate(){
   const hint=$('#release-update-hint');
   const downloadSize=releaseUpdateSize(size);
   hint.textContent=automatic
-    ? `${downloadSize?`约 ${downloadSize}。`:''}下载完成且 Apex 已退出时，尾迹将自动安装并重新打开。`
-    : '可在发布页下载适合当前版本的更新包。';
+    ? `${releaseUpdate.incremental?'增量更新':'完整更新'}${downloadSize?`约 ${downloadSize}`:''}。退出 Apex 后，尾迹将自动安装并重新打开。`
+    : '当前没有适用的应用内安装包。';
   hint.hidden=active;
   const button=$('#release-update-install');
   button.hidden=!automatic;
   button.disabled=active;
-  button.textContent=stage==='error'?'重试更新':'下载并安装';
+  button.textContent=stage==='error'?'重试更新':releaseUpdate.incremental?'下载增量并安装':'下载完整包并安装';
+  const fullButton=$('#release-update-full');
+  fullButton.hidden=active||!releaseUpdateSnapshot.full_fallback||!releaseUpdate.full_size;
+  fullButton.textContent=`改用完整包（${releaseUpdateSize(releaseUpdate.full_size)}）`;
+  $('#release-update-page').hidden=automatic;
   $('#release-update-later').textContent=active?'收起':'稍后';
   $('#release-update-activity').hidden=!active&&stage!=='error';
   const status=$('#release-update-status');
@@ -2039,7 +2045,7 @@ function renderReleaseUpdate(){
   if(hasTotal){
     progress.max=total;
     progress.value=Math.min(Math.max(Number(received)||0,0),total);
-    bytes.textContent=`${fmt(progress.value/1024/1024,1)} / ${releaseUpdateSize(total)}`;
+    bytes.textContent=`${releaseUpdateSize(progress.value)||'0 B'} / ${releaseUpdateSize(total)}`;
   }else progress.removeAttribute('value');
   bytes.hidden=progress.hidden||!hasTotal;
 }
@@ -2050,7 +2056,13 @@ function showReleaseUpdate(){
   promptedReleaseVersions.add(releaseUpdate.version);
 }
 function maybeShowReleaseUpdate(){
-  if(lastSerialized&&releaseUpdate&&!promptedReleaseVersions.has(releaseUpdate.version))showReleaseUpdate();
+  if(!lastSerialized||!releaseUpdate)return;
+  if(!promptedReleaseVersions.has(releaseUpdate.version))showReleaseUpdate();
+  if(state.config.auto_update&&releaseUpdate.automatic&&releaseUpdate.incremental
+    &&!autoStartedReleaseVersions.has(releaseUpdate.version)){
+    autoStartedReleaseVersions.add(releaseUpdate.version);
+    void startReleaseUpdate();
+  }
 }
 async function pollReleaseUpdate(){
   try{
@@ -2062,15 +2074,15 @@ async function pollReleaseUpdate(){
   renderReleaseUpdate();
   if(activeReleaseStages.has(releaseUpdateSnapshot.stage))setTimeout(pollReleaseUpdate,900);
 }
-async function startReleaseUpdate(){
+async function startReleaseUpdate(full=false){
   if(!releaseUpdate?.automatic||releaseUpdateStarting||activeReleaseStages.has(releaseUpdateSnapshot.stage))return;
   releaseUpdateStarting=true;
   releaseUpdateSnapshot={stage:'idle'};
   renderReleaseUpdate();
   try{
-    const result=await call('start_release_update',releaseUpdate.version);
+    const result=await call('start_release_update',releaseUpdate.version,...(full?[true]:[]));
     if(!result?.ok)throw new Error(result?.message||'无法开始更新。');
-    releaseUpdateSnapshot={stage:'downloading',total:releaseUpdate.size,received:0};
+    releaseUpdateSnapshot={stage:'downloading',total:full?releaseUpdate.full_size:releaseUpdate.size,received:0};
     await pollReleaseUpdate();
   }catch(error){
     releaseUpdateSnapshot={stage:'error',message:error.message||releaseStageMessages.error};
@@ -2098,7 +2110,6 @@ async function checkReleaseUpdate(manual=false){
     const canInstall=typeof api.start_release_update==='function'&&typeof api.release_update_status==='function';
     releaseUpdate={...result,automatic:result.automatic===true&&canInstall};
     renderReleaseUpdate();
-    if(!manual&&state.config.auto_update&&releaseUpdate.automatic){await startReleaseUpdate();return;}
     if(manual){$('#settings-dialog').close();showReleaseUpdate();}else if(lastSerialized)maybeShowStartupDialogs();
   }catch{
     if(manual)$('#check-update-status').textContent='检查失败，请稍后重试';
@@ -2111,7 +2122,8 @@ function startReleaseChecks(){
 }
 $('#check-update-btn').onclick=async()=>{if(releaseUpdateChecking)return; const btn=$('#check-update-btn');btn.disabled=true;$('#check-update-status').textContent='正在检查…';try{await checkReleaseUpdate(true);}finally{btn.disabled=false;}};
 $('#release-update').onclick=showReleaseUpdate;
-$('#release-update-install').onclick=startReleaseUpdate;
+$('#release-update-install').onclick=()=>startReleaseUpdate();
+$('#release-update-full').onclick=()=>startReleaseUpdate(true);
 $('#release-update-page').onclick=()=>action(()=>call('open_releases'));
 document.addEventListener('close',()=>{if(releaseUpdate&&lastSerialized)maybeShowStartupDialogs();},true);
 if(window.pywebview?.api?.check_release_update)startReleaseChecks();

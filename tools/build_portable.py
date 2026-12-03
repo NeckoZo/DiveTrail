@@ -276,7 +276,7 @@ def public_source(name, content):
                    for line in content.splitlines(keepends=True))
 
 
-def build(archive, output, artwork_source=None, installer=False, public=False):
+def build(archive, output, artwork_source=None, installer=False, public=False, baseline_output=None):
     if (sys.platform != 'win32' or sys.version_info[:2] != (3, 13)
             or struct.calcsize('P') != 8 or sys.prefix == sys.base_prefix):
         raise ValueError('Run from an isolated Windows x64 Python 3.13 virtual environment')
@@ -303,6 +303,12 @@ def build(archive, output, artwork_source=None, installer=False, public=False):
         temporary_release = work / release.name
         if installer:
             make_setup(bundle, temporary_release, version)
+            if baseline_output is not None:
+                baseline_output.mkdir(parents=True, exist_ok=True)
+                baseline = work / f'DiveTrail-{version}-installed-win-x64.zip'
+                bundle.rename(bundle.with_name(baseline.stem))
+                zip_bundle(bundle.with_name(baseline.stem), baseline, work)
+                baseline.replace(baseline_output / baseline.name)
         else:
             zip_bundle(bundle, temporary_release, work)
         temporary_release.replace(release)
@@ -317,5 +323,7 @@ if __name__ == '__main__':
     parser.add_argument('--artwork-source', type=Path, help='Curated renders folder containing index.json')
     parser.add_argument('--installer', action='store_true', help='Build a per-user Windows setup executable')
     parser.add_argument('--public', action='store_true', help='Use the public release asset allowlist')
+    parser.add_argument('--baseline-output', type=Path, help='Retain the installer baseline ZIP for future delta builds')
     args = parser.parse_args()
-    build(args.python_zip.resolve(strict=True), args.output.resolve(), args.artwork_source, args.installer, args.public)
+    build(args.python_zip.resolve(strict=True), args.output.resolve(), args.artwork_source,
+          args.installer, args.public, args.baseline_output)

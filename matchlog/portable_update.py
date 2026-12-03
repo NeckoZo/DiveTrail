@@ -1,4 +1,4 @@
-"""Install a verified portable release without replacing the user's data folder."""
+"""Apply a verified staged release and recover interrupted program replacements."""
 
 import argparse
 from contextlib import contextmanager
@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 from uuid import uuid4
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 
 JOURNAL = '.divetrail-update'
@@ -26,6 +26,8 @@ PROGRAM_FILES = (
     'PRIVACY.md', 'README.md', 'DiveTrail.exe',
 )
 PROGRAM_ITEMS = (*PROGRAM_DIRS, *PROGRAM_FILES)
+INSTALL_MARKER = '.divetrail-install'
+INSTALLED_ENTRY = 'matchlog-entry.py'
 REQUIRED_FILES = (
     'app.py', 'portable-entry.py', 'DiveTrail.exe', 'ui/index.html', 'ui/changelog.json',
     'runtime/pythonw.exe', 'matchlog/__init__.py',
@@ -36,10 +38,18 @@ DEVICES = {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'} | {
 }
 MAX_ENTRIES = 8_000
 MAX_EXTRACTED = 768 * 1024 * 1024
+DELTA_MANIFEST = 'manifest.json'
+MAX_DELTA_MANIFEST = 2 * 1024 * 1024
 
 
 class PortableUpdateError(RuntimeError):
-    """The verified release cannot be applied to the current portable folder."""
+    """The verified release cannot be applied to the current program folder."""
+
+
+def _program_items(installed):
+    if not installed:
+        return PROGRAM_ITEMS
+    return tuple(name for name in PROGRAM_ITEMS if name != 'portable-entry.py') + (INSTALLED_ENTRY, INSTALL_MARKER)
 
 
 def _no_redirect(path):
@@ -73,13 +83,14 @@ def _valid_component(name):
             and not any(ord(char) < 32 or char in '\\<>:"|?*' for char in name))
 
 
-def _archive_items(bundle, prefix):
-    entries = bundle.infolist()
+def _archive_items(bundle, prefix, *, installed=False, entries=None):
+    entries = bundle.infolist() if entries is None else entries
     if not entries or len(entries) > MAX_ENTRIES or sum(item.file_size for item in entries) > MAX_EXTRACTED:
         raise PortableUpdateError('便携更新包大小或文件数量异常。')
     paths = {}
     seen = set()
     selected = []
+    allowed_files = set(_program_items(installed)) - {INSTALL_MARKER}
     for entry in entries:
         raw = entry.orig_filename
         parts = raw.rstrip('/').split('/')
@@ -98,7 +109,7 @@ def _archive_items(bundle, prefix):
         relative = parts[1:]
         parent = relative[0]
         if parent not in PROGRAM_DIRS and not (
-                parent in PROGRAM_FILES and len(relative) == 1 and not directory):
+                parent in allowed_files and len(relative) == 1 and not directory):
             raise PortableUpdateError('便携更新包含有非程序文件。')
         if parent in PROGRAM_DIRS and len(relative) == 1 and not directory:
             raise PortableUpdateError('便携更新包缺少程序目录。')
@@ -127,15 +138,22 @@ def _read_version(root):
     return value
 
 
-def _check_program(root, version):
+def _check_program(root, version, installed=False):
     if not all(_no_redirect(root / name) and (root / name).is_dir() for name in PROGRAM_DIRS):
         raise PortableUpdateError('便携更新包缺少程序目录。')
     for name in REQUIRED_FILES:
+        if installed and name == 'portable-entry.py':
+            name = INSTALLED_ENTRY
         path = root / name
         if not _no_redirect(path) or not path.is_file() or not path.stat().st_size:
             raise PortableUpdateError('便携更新包缺少运行所需文件。')
     if _read_version(root) != version:
         raise PortableUpdateError('便携更新包的版本与发布版本不一致。')
+    if installed:
+        marker = root / INSTALL_MARKER
+        if (not _no_redirect(marker) or not marker.is_file() or marker.stat().st_size > 40
+                or marker.read_text(encoding='utf-8').strip() != version + '.0'):
+            raise PortableUpdateError('尾迹的安装版本标记不一致。')
 
 
 def stage_portable_update(archive, work, version):
@@ -160,6 +178,76 @@ def stage_portable_update(archive, work, version):
             raise
 
 
+def _copy_reused_file(source, destination, size, digest):
+    for parent in (*reversed(source.parents), source):
+        _no_redirect(parent)
+    if not source.is_file() or source.stat().st_size != size:
+        raise PortableUpdateError('本机程序文件已变化，无法使用增量包。')
+    with source.open('rb') as stream, destination.open('xb') as output:
+        shutil.copyfileobj(stream, output)
+    with destination.open('rb') as output:
+        if hashlib.file_digest(output, 'sha256').hexdigest() != digest:
+            raise PortableUpdateError('本机程序文件已变化，无法使用增量包。')
+
+
+def _delta_inventory(bundle, prefix, current, version, installed):
+    members = bundle.infolist()
+    manifests = [entry for entry in members if entry.orig_filename == DELTA_MANIFEST]
+    if len(manifests) != 1 or not 0 < manifests[0].file_size <= MAX_DELTA_MANIFEST:
+        raise PortableUpdateError('增量包清单无效。')
+    manifest = json.loads(bundle.read(manifests[0]))
+    edition = 'installed' if installed else 'portable'
+    if (not isinstance(manifest, dict) or manifest.get('format') != 1
+            or (manifest.get('from'), manifest.get('to'), manifest.get('edition')) != (current, version, edition)
+            or not isinstance(manifest.get('reuse'), dict) or len(manifest['reuse']) > MAX_ENTRIES):
+        raise PortableUpdateError('增量包与当前版本不匹配。')
+    files = [entry for entry in members if entry is not manifests[0]]
+    reused = {}
+    for name, value in manifest['reuse'].items():
+        if (not isinstance(value, list) or len(value) != 2 or type(value[0]) is not int
+                or not 0 <= value[0] <= MAX_EXTRACTED or not isinstance(value[1], str)
+                or not re.fullmatch(r'[0-9a-f]{64}', value[1])):
+            raise PortableUpdateError('增量包清单无效。')
+        item = ZipInfo(prefix + '/' + name)
+        if item.is_dir():
+            raise PortableUpdateError('增量包清单无效。')
+        item.file_size = value[0]
+        files.append(item)
+        reused[item] = value
+    return _archive_items(bundle, prefix, installed=installed, entries=files), reused
+
+
+def stage_delta_update(archive, work, target, current, version, *, installed=False):
+    """Build a complete staging tree from one delta and verified local files."""
+    root = _check_target(target, installed)
+    stage = Path(tempfile.mkdtemp(prefix='stage-', dir=_directory(work)))
+    edition = 'installed' if installed else 'portable'
+    prefix = f'DiveTrail-{version}-{edition}-win-x64'
+    try:
+        with ZipFile(archive) as bundle:
+            items, reused = _delta_inventory(bundle, prefix, current, version, installed)
+            for entry, relative in items:
+                path = stage.joinpath(*relative)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if entry in reused:
+                    _copy_reused_file(root.joinpath(*relative), path, *reused[entry])
+                else:
+                    with bundle.open(entry) as source, path.open('xb') as destination:
+                        shutil.copyfileobj(source, destination)
+        if installed:
+            (stage / INSTALL_MARKER).write_text(version + '.0', encoding='ascii')
+        _check_program(stage, version, installed)
+        return stage
+    except (ValueError, BadZipFile, RuntimeError) as error:
+        shutil.rmtree(stage, ignore_errors=True)
+        if isinstance(error, PortableUpdateError):
+            raise
+        raise PortableUpdateError('无法校验增量包。') from error
+    except OSError:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
 def _create_runner(runtime, runner):
     runner.mkdir()
     for child in runtime.iterdir():
@@ -181,25 +269,26 @@ def _create_runner(runtime, runner):
         shutil.copy2(Path(__file__).with_name(name), runner / name)
 
 
-def _check_target(target):
+def _check_target(target, installed=False):
     target = _directory(target)
-    for marker in ('.apex-matchlog-install', '.divetrail-install', '.matchlog-update-journal'):
-        if _no_redirect(target / marker):
-            raise PortableUpdateError('当前目录无法执行便携版更新。')
+    if (_no_redirect(target / INSTALL_MARKER) != installed
+            or any(_no_redirect(target / marker) for marker in ('.apex-matchlog-install', '.matchlog-update-journal'))):
+        raise PortableUpdateError('当前程序目录与更新包类型不匹配。')
     return target
 
 
-def prepare_portable_worker(staged, work, target, pid, current, version):
+def prepare_portable_worker(staged, work, target, pid, current, version, *, installed=False):
     """Create an independent, trusted runner to execute after the old app exits."""
-    target, staged, work = _check_target(target), _directory(staged), _directory(work)
+    target, staged, work = _check_target(target, installed), _directory(staged), _directory(work)
     if staged.parent != work or work.is_relative_to(target):
         raise PortableUpdateError('便携更新的临时目录必须位于程序目录之外。')
-    _check_program(target, current)
-    _check_program(staged, version)
+    _check_program(target, current, installed)
+    _check_program(staged, version, installed)
     runner = work / RECOVERY
     _create_runner(target / 'runtime', runner)
     return [str(runner / 'pythonw.exe'), '-I', '-B', str(runner / 'portable_update.py'),
-            'apply', str(target), str(pid), str(staged), current, version]
+            'apply', str(target), str(pid), str(staged), current, version,
+            *(['--installed'] if installed else [])]
 
 
 def _move(source, destination):
@@ -241,7 +330,7 @@ def _retire(root, journal):
     shutil.rmtree(retired, ignore_errors=True)
 
 
-def _prepare_journal(root, stage, runner):
+def _prepare_journal(root, stage, runner, installed=False):
     """Place all replacements and recovery files on the program's own volume."""
     journal = root / JOURNAL
     if _no_redirect(journal):
@@ -252,7 +341,7 @@ def _prepare_journal(root, stage, runner):
     prepared = Path(tempfile.mkdtemp(prefix='.divetrail-preparing-', dir=root))
     try:
         changes = {}
-        for name in PROGRAM_ITEMS:
+        for name in _program_items(installed):
             destination = root / name
             replacement = stage / name
             if not _no_redirect(replacement):
@@ -293,16 +382,17 @@ def _finish(journal):
     _write(journal / COMPLETE, b'1')
 
 
-def _restore(root, journal):
+def _restore(root, journal, installed=False):
     _check_tree(journal)
     if not _no_redirect(journal / 'plan.json') or not all(
             (journal / name).is_dir() for name in ('before', 'rejected')):
         raise PortableUpdateError('更新恢复记录不完整。')
     changes = json.loads((journal / 'plan.json').read_text(encoding='utf-8'))
-    if not isinstance(changes, dict) or any(name not in PROGRAM_ITEMS or type(existed) is not bool
+    items = _program_items(installed)
+    if not isinstance(changes, dict) or any(name not in items or type(existed) is not bool
                                             for name, existed in changes.items()):
         raise PortableUpdateError('更新恢复记录无效。')
-    for name in reversed(PROGRAM_ITEMS):
+    for name in reversed(items):
         if name not in changes:
             continue
         destination, backup = root / name, journal / 'before' / name
@@ -316,8 +406,8 @@ def _restore(root, journal):
     _finish(journal)
 
 
-def _replace_program(root, journal, changes, version):
-    for name in PROGRAM_ITEMS:
+def _replace_program(root, journal, changes, version, installed=False):
+    for name in _program_items(installed):
         if name not in changes:
             continue
         destination, backup = root / name, journal / 'before' / name
@@ -327,25 +417,25 @@ def _replace_program(root, journal, changes, version):
             else:
                 _backup_file(destination, backup)
         _move(journal / 'new' / name, destination)
-    _check_program(root, version)
+    _check_program(root, version, installed)
     _finish(journal)
 
 
-def _apply(root, stage, runner, current, version, apex_running):
-    _check_program(root, current)
-    _check_program(stage, version)
+def _apply(root, stage, runner, current, version, apex_running, installed=False):
+    _check_program(root, current, installed)
+    _check_program(stage, version, installed)
     if not VERSION.fullmatch(current) or not VERSION.fullmatch(version) or (
             tuple(map(int, version.split('.'))) <= tuple(map(int, current.split('.')))):
         raise PortableUpdateError('便携更新必须比现有版本更新。')
     if apex_running():
         raise PortableUpdateError('Apex 已启动，已延后安装。')
-    journal, changes = _prepare_journal(root, stage, runner)
+    journal, changes = _prepare_journal(root, stage, runner, installed)
     try:
         if apex_running():
             raise PortableUpdateError('Apex 已启动，已延后安装。')
-        _replace_program(root, journal, changes, version)
+        _replace_program(root, journal, changes, version, installed)
     except Exception:
-        _restore(root, journal)
+        _restore(root, journal, installed)
         raise
     finally:
         if (journal / COMPLETE).is_file():
@@ -379,7 +469,7 @@ def _wait_parent(pid):
 
 
 @contextmanager
-def _lock(root):
+def _lock(root, installed=False):
     from ctypes import wintypes
 
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -387,7 +477,8 @@ def _lock(root):
     kernel.CreateMutexW.restype = wintypes.HANDLE
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
     key = hashlib.sha256(str(root).casefold().encode()).hexdigest()[:12]
-    handle = kernel.CreateMutexW(None, False, f'Local\\MatchLogPortable-{key}')
+    name = r'Local\AftermatchDesktop' if installed else f'Local\\MatchLogPortable-{key}'
+    handle = kernel.CreateMutexW(None, False, name)
     if not handle:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -427,17 +518,18 @@ def main():
     parser.add_argument('stage', type=Path, nargs='?')
     parser.add_argument('current', nargs='?')
     parser.add_argument('version', nargs='?')
+    parser.add_argument('--installed', action='store_true')
     args = parser.parse_args()
     can_restart = False
     try:
-        root = _check_target(args.root)
+        root = _check_target(args.root, args.installed)
         _wait_parent(args.parent)
-        with _lock(root):
+        with _lock(root, args.installed):
             try:
                 if args.action == 'recover':
                     journal = root / JOURNAL
                     if _no_redirect(journal) and not _no_redirect(journal / COMPLETE):
-                        _restore(root, journal)
+                        _restore(root, journal, args.installed)
                     for name in ('before', 'new', 'rejected'):
                         path = journal / name
                         if _no_redirect(path):
@@ -446,7 +538,7 @@ def main():
                     from windows_capture import apex_running
 
                     _apply(root, _directory(args.stage), Path(__file__).resolve().parent,
-                           args.current, args.version, apex_running)
+                           args.current, args.version, apex_running, args.installed)
             finally:
                 journal = root / JOURNAL
                 can_restart = not _no_redirect(journal) or _no_redirect(journal / COMPLETE)

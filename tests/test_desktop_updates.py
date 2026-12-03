@@ -71,8 +71,8 @@ class DesktopUpdateTests(unittest.TestCase):
             worker.join(5)
             self.assertFalse(worker.is_alive(), 'update worker did not finish')
 
-    def download_fixture(self, edition, version, work, progress):
-        suffix = 'setup-win-x64.exe' if edition == 'installed' else 'portable-win-x64.zip'
+    def download_fixture(self, edition, version, work, progress, *, incremental=False):
+        suffix = 'setup-win-x64.exe' if edition == 'installed' and not incremental else 'portable-win-x64.zip'
         output = work / f'DiveTrail-{version}-{suffix}'
         output.write_bytes(b'test data')
         progress(4, 9)
@@ -105,7 +105,7 @@ class DesktopUpdateTests(unittest.TestCase):
         self.close_window.assert_called_once_with()
 
     def test_failed_download_leaves_recorder_open_and_can_retry(self):
-        def interrupted(_edition, _version, work, progress):
+        def interrupted(_edition, _version, work, progress, *, incremental=False):
             (work / 'package.part').write_bytes(b'partial')
             progress(7, 9)
             raise UpdateDownloadError('下载中断')
@@ -184,3 +184,18 @@ class DesktopUpdateTests(unittest.TestCase):
         self.assertTrue(worker.is_relative_to(self.cache))
         self.assertFalse(worker.is_relative_to(self.root))
         self.close_window.assert_called_once_with()
+
+    def test_bad_delta_never_silently_downloads_the_full_package(self):
+        from matchlog.portable_update import PortableUpdateError
+
+        self.releases.check.return_value.update(incremental=True, full_size=20)
+        with patch('matchlog.portable_update.stage_delta_update',
+                   side_effect=PortableUpdateError('local base has changed')) as stage:
+            self.assertTrue(self.updates.start('installed', NEWEST)['ok'])
+            self.join_workers()
+        self.assertEqual(stage.call_args.kwargs, {'installed': True})
+        self.assertEqual(self.releases.download.call_args.kwargs, {'incremental': True})
+        self.assertEqual(self.releases.download.call_count, 1)
+        self.assertTrue(self.updates.status()['full_fallback'])
+        self.close_window.assert_not_called()
+        self.launch.assert_not_called()
