@@ -112,7 +112,7 @@ def _rank(value):
         'source': _option(value.get('delta_source') or value.get('source'), RANK_SOURCES),
         'pending': bool(value.get('tally_pending')),
         'breakdown':{k:_number(breakdown.get(k),0,3000) for k in
-                     ('combat_rp','bonus_rp','placement_rp','entry_cost','protection_rp')},
+                     ('combat_rp','bonus_rp','placement_rp','entry_cost','protection_rp','loss_forgiveness_rp')},
         'verification':_option(validation.get('state'),('match','conflict','unavailable')),
         'rule_version':_option(validation.get('rules'),('S31.1-20261103',)),
     }

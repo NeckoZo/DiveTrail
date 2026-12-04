@@ -1167,9 +1167,10 @@ def parse_rank_breakdown(tokens):
     if not any(t['y']>.44 and '总计' in t['text'] and ('RP' in t['text'] or '排位点数' in t['text'])
                and any(label in t['text'] for label in ('战斗','奖励','定级')) for t in tokens):
         return {}
-    def value(label, start, end, exact=False):
+    def value(label, start, end, exact=False, heading=False):
         marker=next((t for t in tokens if start<t['x']<start+.10 and t['y']>.44
-                     and (t['text']==label if exact else label in t['text'])),None)
+                     and (t['text'].strip().lstrip('*').strip()==label if exact else label in t['text'])
+                     and (not heading or '总计' in t['text'])),None)
         if not marker:return None
         for t in sorted(tokens,key=lambda t:t['x'],reverse=True):
             if marker['x']<=t['x']<end and abs(t['y']-marker['y'])<.018:
@@ -1177,20 +1178,24 @@ def parse_rank_breakdown(tokens):
                 if match:return int(match[1].upper().replace('O','0').replace(',',''))
         return None
     def total(label, rows, start, end):
-        header=value(label,start,end)
-        parts=[value(r,start,end) for r in rows]
+        header=value(label,start,end,heading=True)
+        parts=[value(r,start,end,exact=r=='战败豁免') for r in rows]
         return header if header is not None else sum(parts) if all(v is not None for v in parts) else None
     fee=value('参赛花费',.63,1.0)
     placement=value('定级',.63,1.0,exact=True)
-    placement_total=value('定级',.63,1.0)
+    placement_total=value('定级',.63,1.0,heading=True)
     if placement_total is not None and fee is not None:
         placement=placement_total-fee
     protection=value('降级保护',.30,.66)
-    bonus_rows=('挑战者','前5名连胜')+('降级保护',) if protection is not None else ('挑战者','前5名连胜')
+    forgiveness=value('战败豁免',.30,.66,exact=True)
+    bonus_rows=('挑战者','前5名连胜')
+    if protection is not None:bonus_rows+=('降级保护',)
+    if forgiveness is not None:bonus_rows+=('战败豁免',)
     return {'combat_rp':total('战斗',('击杀','助攻','参与','击杀上限调整'),0,.33),
             'bonus_rp':total('奖励',bonus_rows,.30,.66),
             'placement_rp':placement,'entry_cost':-fee if fee is not None and fee<=0 else None,
-            'protection_rp':protection}
+            'protection_rp':protection,
+            **({'loss_forgiveness_rp':forgiveness} if forgiveness is not None else {})}
 
 
 def rank_combat_counts(tokens):
